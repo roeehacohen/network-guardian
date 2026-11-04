@@ -1,0 +1,45 @@
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Local editor state
+.idea/
+.DS_Store
+
+# Local runtime/config outputs
+config.json
+network_alerts.json
+network_audit.json
+nvd_cache.json
+tests/nvd_cache.json
+integrations/threat_intel_cache.json
+dashboard_auto_scan.json
+openclaw_operator_state.json
+network_guardian.db
+
+# Environments, distribution artifacts, and secrets
+.venv*/
+venv/
+.env
+.env.*
+!.env.example
+build/
+dist/
+*.egg-info/
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.tmp
+*.pem
+*.key
+endpoint_jobs.json
+agent_quarantine/
+integrations/threat_intel_manager_cache.json
+.coverage
+htmlcov/

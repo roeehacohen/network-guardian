@@ -1,0 +1,85 @@
+{
+  "internal_networks": [
+    "192.168.0.0/16",
+    "10.0.0.0/8",
+    "172.16.0.0/12"
+  ],
+  "trusted_domains": [
+    "apple.com",
+    "icloud.com"
+  ],
+  "trusted_ips": [],
+  "packet_store_enabled": false,
+  "nvd": {
+    "base_url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
+    "api_key": null,
+    "cache_path": "nvd_cache.json",
+    "cache_ttl_seconds": 21600,
+    "request_timeout_seconds": 10,
+    "max_retries": 3,
+    "backoff_seconds": 1.0
+  },
+  "endpoint_agent": {
+    "base_url": "http://endpoint-agent.local:8090",
+    "token": null,
+    "timeout_seconds": 30,
+    "verify_tls": true
+  },
+  "router": {
+    "model": "xiaomi_be6500",
+    "ip": "<router-lan-ip>",
+    "node_id": "router-primary",
+    "node_name": "Main Router",
+    "mesh_nodes": [
+      {
+        "ip": "<mesh-node-lan-ip>",
+        "node_id": "router-mesh-1",
+        "node_name": "Mesh Node 1"
+      }
+    ],
+    "client_list_method": "GET",
+    "client_list_methods": [
+      "GET",
+      "POST"
+    ],
+    "client_list_paths": [
+      "/cgi-bin/luci/api/xqnetwork/get_connected_device_list",
+      "/cgi-bin/luci/api/misystem/devicelist",
+      "/cgi-bin/luci/api/xqnetwork/get_device_list",
+      "/cgi-bin/luci/api/xqnetwork/device_list",
+      "/cgi-bin/luci/api/misystem/client_list"
+    ],
+    "dhcp_lease_paths": [
+      "/cgi-bin/luci/api/misystem/get_dhcp_client_list",
+      "/cgi-bin/luci/api/xqnetwork/get_dhcp_client_list",
+      "/cgi-bin/luci/api/misystem/get_dhcp_leases",
+      "/cgi-bin/luci/api/xqnetwork/get_dhcp_leases",
+      "/cgi-bin/luci/api/misystem/dhcpleases",
+      "/cgi-bin/luci/api/xqnetwork/dhcpleases"
+    ],
+    "arp_table_paths": [
+      "/cgi-bin/luci/api/misystem/get_arp_table",
+      "/cgi-bin/luci/api/xqnetwork/get_arp_table",
+      "/cgi-bin/luci/api/misystem/arp_table",
+      "/cgi-bin/luci/api/xqnetwork/arp_table"
+    ]
+  },
+  "detection": {
+    "beacon_min_events": 8,
+    "beacon_window_seconds": 900,
+    "beacon_interval_tolerance_seconds": 10,
+    "bandwidth_spike_bytes": 78643200,
+    "bandwidth_window_seconds": 600,
+    "dns_entropy_threshold": 3.5,
+    "failed_dns_threshold": 15,
+    "failed_dns_window_seconds": 600,
+    "suspicious_dns_window_seconds": 600,
+    "max_connections_per_device": 5000
+  },
+  "storage": {
+    "alerts_path": "network_alerts.json"
+  },
+  "jobs": {
+    "path": "network_guardian.db"
+  }
+}

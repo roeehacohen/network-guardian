@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Guardian Dashboard</title>
+    <style>
+        :root {
+            --bg: #eef3f7;
+            --panel: #ffffff;
+            --ink: #17212b;
+            --muted: #5c6b7a;
+            --line: #d8e2ec;
+            --accent: #0f766e;
+            --warn: #b45309;
+            --danger: #b42318;
+            --ok: #15803d;
+            --shadow: 0 20px 45px rgba(20, 44, 71, 0.12);
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: "Segoe UI", Arial, sans-serif;
+            color: var(--ink);
+            background:
+                radial-gradient(circle at top left, rgba(15, 118, 110, 0.14), transparent 32%),
+                linear-gradient(180deg, #f8fbfd 0%, var(--bg) 100%);
+        }
+
+        .page {
+            max-width: 1560px;
+            margin: 0 auto;
+            padding: 28px 20px 40px;
+        }
+
+        .hero {
+            display: grid;
+            grid-template-columns: 1.8fr 1fr;
+            gap: 18px;
+            margin-bottom: 18px;
+        }
+
+        .panel {
+            background: var(--panel);
+            border: 1px solid rgba(216, 226, 236, 0.9);
+            border-radius: 22px;
+            box-shadow: var(--shadow);
+        }
+
+        .hero-main {
+            padding: 24px 26px;
+        }
+
+        .eyebrow {
+            display: inline-block;
+            margin-bottom: 10px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: rgba(15, 118, 110, 0.08);
+            color: var(--accent);
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+
+        h1 {
+            margin: 0 0 10px;
+            font-size: clamp(32px, 5vw, 52px);
+            line-height: 0.98;
+        }
+
+        .subtle {
+            color: var(--muted);
+            margin: 0;
+            line-height: 1.55;
+        }
+
+        .hero-side {
+            padding: 22px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            background: linear-gradient(160deg, #163042 0%, #0f1720 100%);
+            color: #f8fbfd;
+        }
+
+        .hero-side strong {
+            display: block;
+            margin-top: 8px;
+            font-size: 32px;
+            line-height: 1;
+        }
+
+        .mini-grid {
+            display: grid;
+            gap: 14px;
+            margin-top: 18px;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .stat-card {
+            padding: 18px;
+        }
+
+        .stat-label {
+            color: var(--muted);
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+
+        .stat-value {
+            margin-top: 10px;
+            font-size: 34px;
+            font-weight: 700;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 2.7fr) minmax(320px, 1fr);
+            gap: 18px;
+        }
+
+        .table-panel {
+            overflow: auto;
+        }
+
+        .section-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 18px 20px 14px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .section-head h2 {
+            margin: 0;
+            font-size: 20px;
+        }
+
+        .status-note {
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .status-stack {
+            display: grid;
+            gap: 4px;
+            justify-items: end;
+            text-align: right;
+        }
+
+        .stale-note {
+            color: var(--warn);
+            font-weight: 700;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .devices-table {
+            min-width: 1520px;
+        }
+
+        th, td {
+            padding: 14px 20px;
+            border-bottom: 1px solid var(--line);
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            color: var(--muted);
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+        }
+
+        tbody tr:hover {
+            background: rgba(15, 118, 110, 0.04);
+        }
+
+        .exposure-col,
+        .exposure-cell {
+            min-width: 520px;
+            width: 36%;
+        }
+
+        .exposure-copy {
+            display: block;
+            min-width: 0;
+            max-width: none;
+            white-space: normal;
+            overflow: visible;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .device-meta {
+            display: block;
+            margin-top: 4px;
+            line-height: 1.45;
+        }
+
+        .agent-status-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .agent-status-note {
+            display: block;
+            margin-top: 4px;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .exposure-hint {
+            display: block;
+            margin-top: 6px;
+            color: #21435d;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .last-seen-col,
+        .last-seen-cell {
+            white-space: nowrap;
+            min-width: 170px;
+        }
+
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .pill.ok { background: rgba(21, 128, 61, 0.12); color: var(--ok); }
+        .pill.warn { background: rgba(180, 83, 9, 0.12); color: var(--warn); }
+        .pill.danger { background: rgba(180, 35, 24, 0.12); color: var(--danger); }
+
+        .stack {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .tag {
+            background: #edf4f7;
+            border-radius: 999px;
+            padding: 5px 10px;
+            font-size: 12px;
+            color: #21435d;
+        }
+
+        .side-column {
+            display: grid;
+            gap: 18px;
+        }
+
+        .list-panel {
+            padding: 18px 20px;
+        }
+
+        .list-panel h2 {
+            margin: 0 0 14px;
+            font-size: 20px;
+        }
+
+        .alert-list, .critical-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: grid;
+            gap: 12px;
+        }
+
+        .alert-item, .critical-item {
+            padding: 14px;
+            border-radius: 16px;
+            border: 1px solid var(--line);
+            background: #fbfdfe;
+        }
+
+        .job-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: grid;
+            gap: 12px;
+        }
+
+        .job-item {
+            padding: 14px;
+            border-radius: 16px;
+            border: 1px solid var(--line);
+            background: #fbfdfe;
+        }
+
+        .job-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 8px;
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .alert-item strong, .critical-item strong {
+            display: block;
+            margin-bottom: 6px;
+        }
+
+        .action-button {
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 12px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            color: #ffffff;
+            background: linear-gradient(135deg, #0f766e 0%, #155e75 100%);
+            transition: transform 140ms ease, opacity 140ms ease;
+        }
+
+        .action-button.secondary {
+            background: linear-gradient(135deg, #7c2d12 0%, #b45309 100%);
+        }
+
+        .inline-control {
+            width: 100%;
+            padding: 8px 12px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: #ffffff;
+            color: var(--ink);
+            font: inherit;
+            text-align: center;
+        }
+
+        .action-button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .action-button:hover:not(:disabled) {
+            transform: translateY(-1px);
+        }
+
+        .action-stack {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .empty {
+            padding: 18px;
+            border-radius: 16px;
+            background: #f7fafc;
+            color: var(--muted);
+            border: 1px dashed var(--line);
+        }
+
+        .error-banner {
+            display: none;
+            margin-bottom: 18px;
+            padding: 14px 16px;
+            border-radius: 16px;
+            background: rgba(180, 35, 24, 0.1);
+            border: 1px solid rgba(180, 35, 24, 0.2);
+            color: var(--danger);
+        }
+
+        @media (max-width: 1024px) {
+            .hero, .layout, .stats {
+                grid-template-columns: 1fr;
+            }
+
+            .page {
+                padding: 18px 14px 28px;
+            }
+
+            th:nth-child(5),
+            td:nth-child(5) {
+                display: none;
+            }
+
+            .action-stack {
+                flex-direction: column;
+                align-items: stretch;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div id="error-banner" class="error-banner"></div>
+
+        <section class="hero">
+            <div class="panel hero-main">
+                <div class="eyebrow">Network Guardian</div>
+                <h1>Live Visibility For Device Risk And Exposure</h1>
+                <p class="subtle">
+                    The dashboard reads the same backend snapshots used by the desktop console.
+                    It will fall back to deterministic mock data when live scan output is not available.
+                </p>
+            </div>
+
+            <div class="panel hero-side">
+                <div>
+                    <div class="status-note">Current data source</div>
+                    <strong id="source-label">Loading...</strong>
+                    <div id="snapshot-meta" class="status-note">Snapshot freshness is loading...</div>
+                </div>
+                <div class="mini-grid">
+                    <div>
+                        <div class="status-note">Overall network risk</div>
+                        <strong id="hero-risk">Unknown</strong>
+                    </div>
+                    <div>
+                        <div class="status-note">Endpoint agent target</div>
+                        <strong id="agent-target">Loading...</strong>
+                        <div id="agent-mode" class="status-note">Waiting for controller state...</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="stats">
+            <div class="panel stat-card">
+                <div class="stat-label">Total Devices</div>
+                <div id="total-devices" class="stat-value">0</div>
+            </div>
+            <div class="panel stat-card">
+                <div class="stat-label">Vulnerable Devices</div>
+                <div id="vulnerable-devices" class="stat-value">0</div>
+            </div>
+            <div class="panel stat-card">
+                <div class="stat-label">Risk Score</div>
+                <div id="risk-score" class="stat-value">0</div>
+            </div>
+            <div class="panel stat-card">
+                <div class="stat-label">Critical Findings</div>
+                <div id="critical-count" class="stat-value">0</div>
+            </div>
+        </section>
+
+        <section class="layout">
+            <div class="panel table-panel">
+                <div class="section-head">
+                    <h2>Devices</h2>
+                    <div class="status-stack">
+                        <button id="refresh-snapshot-button" class="action-button">Refresh Snapshot</button>
+                        <button id="toggle-auto-scan-button" class="action-button secondary">Auto Scan: Off</button>
+                        <input id="auto-scan-minutes-input" class="inline-control" type="number" min="1" step="1" value="60" placeholder="Minutes">
+                        <button id="save-auto-scan-button" class="action-button">Save Interval</button>
+                        <div id="auto-scan-status" class="status-note">Automatic network scans are off.</div>
+                        <div id="table-status" class="status-note">Waiting for data...</div>
+                    </div>
+                </div>
+                <table class="devices-table">
+                    <thead>
+                        <tr>
+                            <th>Device</th>
+                            <th>Risk</th>
+                            <th>Services</th>
+                            <th>Open Ports</th>
+                            <th class="exposure-col">Exposure</th>
+                            <th class="last-seen-col">Last Seen</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="devices-body"></tbody>
+                </table>
+            </div>
+
+            <div class="side-column">
+                <div class="panel list-panel">
+                    <h2>Alerts</h2>
+                    <ul id="alerts-list" class="alert-list"></ul>
+                </div>
+
+                <div class="panel list-panel">
+                    <h2>Endpoint Jobs</h2>
+                    <ul id="jobs-list" class="job-list"></ul>
+                </div>
+
+                <div class="panel list-panel">
+                    <h2>Critical Findings</h2>
+                    <ul id="critical-list" class="critical-list"></ul>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        const errorBanner = document.getElementById("error-banner");
+        const sourceLabel = document.getElementById("source-label");
+        const heroRisk = document.getElementById("hero-risk");
+        const totalDevices = document.getElementById("total-devices");
+        const vulnerableDevices = document.getElementById("vulnerable-devices");
+        const riskScore = document.getElementById("risk-score");
+        const criticalCount = document.getElementById("critical-count");
+        const tableStatus = document.getElementById("table-status");
+        const refreshSnapshotButton = document.getElementById("refresh-snapshot-button");
+        const toggleAutoScanButton = document.getElementById("toggle-auto-scan-button");
+        const autoScanMinutesInput = document.getElementById("auto-scan-minutes-input");
+        const saveAutoScanButton = document.getElementById("save-auto-scan-button");
+        const autoScanStatus = document.getElementById("auto-scan-status");
+        const agentTarget = document.getElementById("agent-target");
+        const agentMode = document.getElementById("agent-mode");
+        const snapshotMeta = document.getElementById("snapshot-meta");
+        const devicesBody = document.getElementById("devices-body");
+        const alertsList = document.getElementById("alerts-list");
+        const jobsList = document.getElementById("jobs-list");
+        const criticalList = document.getElementById("critical-list");
+        let automaticSnapshotRefreshAttempted = false;
+
+        function showError(message) {
+            errorBanner.textContent = message;
+            errorBanner.style.display = "block";
+        }
+
+        function hideError() {
+            errorBanner.style.display = "none";
+            errorBanner.textContent = "";
+        }
+
+        function riskClass(level) {
+            const normalized = String(level || "").toUpperCase();
+            if (normalized === "CRITICAL" || normalized === "HIGH") return "danger";
+            if (normalized === "MEDIUM") return "warn";
+            return "ok";
+        }
+
+        function agentClass(state) {
+            const normalized = String(state || "").toLowerCase();
+            if (normalized === "online") return "ok";
+            if (normalized === "offline" || normalized === "error") return "danger";
+            if (normalized === "shared") return "warn";
+            if (normalized === "shared_error") return "danger";
+            return "warn";
+        }
+
+        function joinOrDash(values) {
+            return Array.isArray(values) && values.length ? values.join(", ") : "—";
+        }
+
+        function formatAge(seconds) {
+            if (!Number.isFinite(seconds) || seconds < 0) {
+                return "unknown age";
+            }
+            if (seconds < 60) return `${seconds}s old`;
+            if (seconds < 3600) return `${Math.floor(seconds / 60)}m old`;
+            if (seconds < 86400) return `${Math.floor(seconds / 3600)}h old`;
+            return `${Math.floor(seconds / 86400)}d old`;
+        }
+
+        function formatTimestamp(value) {
+            if (!value) {
+                return "unknown";
+            }
+            const parsed = new Date(value);
+            if (Number.isNaN(parsed.getTime())) {
+                return String(value);
+            }
+            return parsed.toLocaleString();
+        }
+
+        function escapeAttribute(value) {
+            return String(value ?? "")
+                .replaceAll("&", "&amp;")
+                .replaceAll("\"", "&quot;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;");
+        }
+
+        function buildEndpointsByUid(endpoints) {
+            const mapping = new Map();
+            if (!Array.isArray(endpoints)) {
+                return mapping;
+            }
+            endpoints.forEach((endpoint) => {
+                if (endpoint && endpoint.device_uid) {
+                    mapping.set(endpoint.device_uid, endpoint);
+                }
+            });
+            return mapping;
+        }
+
+        function formatAgentLabel(status) {
+            const state = String(status && status.state ? status.state : "unknown").toLowerCase();
+            if (status && status.scope === "device_host") {
+                if (state === "online") return "Agent host online";
+                if (state === "offline") return "Agent host offline";
+                if (state === "error") return "Agent host error";
+            }
+            const prefix = status && status.mode === "fixed" ? "Shared target" : "Agent";
+            if (state === "shared") return `${prefix} reachable`;
+            if (state === "shared_error") return `${prefix} unavailable`;
+            if (state === "online") return `${prefix} online`;
+            if (state === "offline") return `${prefix} offline`;
+            if (state === "error") return `${prefix} error`;
+            if (state === "unconfigured") return `${prefix} not configured`;
+            if (state === "unavailable") return `${prefix} unavailable`;
+            return `${prefix} unknown`;
+        }
+
+        function renderAgentStatus(endpoint) {
+            const status = endpoint && endpoint.agent_status ? endpoint.agent_status : {
+                state: "unknown",
+                target: endpoint && endpoint.agent_target ? endpoint.agent_target : null,
+            };
+            if (status.mode === "fixed" && status.scope !== "device_host") {
+                return `
+                    <span class="status-note agent-status-note">
+                        Shared controller target is configured. This row is not confirmed to have its own local agent.
+                    </span>
+                `;
+            }
+            const extraNotes = [];
+            if (status.scope === "device_host") {
+                extraNotes.push("Local agent is installed on this device.");
+            }
+            if (status.hostname || status.platform) {
+                extraNotes.push([status.hostname, status.platform].filter(Boolean).join(" · "));
+            }
+            if (status.target || (endpoint && endpoint.agent_target)) {
+                extraNotes.push(`Target: ${status.target || endpoint.agent_target}`);
+            }
+            if (status.error_message && status.state !== "online") {
+                extraNotes.push(status.error_message);
+            }
+            return `
+                <div class="agent-status-row">
+                    <span class="pill ${agentClass(status.state)}">${formatAgentLabel(status)}</span>
+                </div>
+                ${extraNotes.map((note) => `<span class="status-note agent-status-note">${escapeAttribute(note)}</span>`).join("")}
+            `;
+        }
+
+        function renderDevices(devices, endpoints) {
+            devicesBody.innerHTML = "";
+            const endpointsByUid = buildEndpointsByUid(endpoints);
+
+            if (!Array.isArray(devices) || devices.length === 0) {
+                devicesBody.innerHTML = `
+                    <tr>
+                        <td colspan="7">
+                            <div class="empty">No device data is available yet.</div>
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            devices.forEach((device) => {
+                const endpoint = endpointsByUid.get(device.device_uid);
+                const exposureText = device.exposure_summary || (device.top_cves || []).join(", ") || (device.reason || "No additional context");
+                const exposureHint = device.exposure_hint || "Exposure details require review.";
+                const encodedDevice = encodeURIComponent(JSON.stringify({
+                    device_uid: device.device_uid,
+                    primary_identifier: device.primary_identifier,
+                    ips: device.ips || [],
+                    macs: device.macs || [],
+                    hostname: device.hostname,
+                }));
+                const row = document.createElement("tr");
+                const manufacturerText = device.manufacturer && device.manufacturer !== "Unknown"
+                    ? ` · Maker: ${device.manufacturer}`
+                    : "";
+                const routerNodeText = Array.isArray(device.router_nodes) && device.router_nodes.length
+                    ? `Seen via: ${device.router_nodes.join(", ")}`
+                    : "";
+                const connectionMeta = [];
+                if (Array.isArray(device.connection_types) && device.connection_types.length) {
+                    connectionMeta.push(`Link: ${device.connection_types.join(", ")}`);
+                }
+                if (Array.isArray(device.ssids) && device.ssids.length) {
+                    connectionMeta.push(`SSID: ${device.ssids.join(", ")}`);
+                }
+                row.innerHTML = `
+                    <td>
+                        <strong>${escapeAttribute(device.primary_identifier || "Unknown device")}</strong><br>
+                        <span class="status-note device-meta">Name: ${escapeAttribute(device.device_name || device.hostname || "Unknown")}${escapeAttribute(manufacturerText)} · Type: ${escapeAttribute(device.device_type || "Device")}</span>
+                        <span class="status-note device-meta">${escapeAttribute(joinOrDash(device.ips))} | ${escapeAttribute(joinOrDash(device.macs))}</span>
+                        ${routerNodeText ? `<span class="status-note device-meta">${escapeAttribute(routerNodeText)}</span>` : ""}
+                        ${connectionMeta.length ? `<span class="status-note device-meta">${escapeAttribute(connectionMeta.join(" · "))}</span>` : ""}
+                        ${renderAgentStatus(endpoint)}
+                    </td>
+                    <td><span class="pill ${riskClass(device.risk_level)}">${escapeAttribute(device.risk_level || "UNKNOWN")}</span></td>
+                    <td><div class="stack">${(device.services || []).map((service) => `<span class="tag">${escapeAttribute(service)}</span>`).join("") || '<span class="status-note">—</span>'}</div></td>
+                    <td>${escapeAttribute(joinOrDash(device.open_ports))}</td>
+                    <td class="exposure-cell">
+                        <strong>${escapeAttribute(device.vulnerability_count || 0)} findings</strong><br>
+                        <span class="status-note exposure-copy" title="${escapeAttribute(exposureText)}">${escapeAttribute(exposureText)}</span>
+                        <span class="status-note exposure-hint" title="${escapeAttribute(exposureHint)}">${escapeAttribute(exposureHint)}</span>
+                    </td>
+                    <td class="last-seen-cell" title="${escapeAttribute(device.last_seen || "Unknown")}">${escapeAttribute(device.last_seen_display || device.last_seen || "Unknown")}</td>
+                    <td>
+                        <div class="action-stack">
+                            <button class="action-button" data-action="scan" data-device="${encodedDevice}">Run Agent Scan</button>
+                        </div>
+                    </td>
+                `;
+                devicesBody.appendChild(row);
+            });
+        }
+
+        function renderAlerts(alerts) {
+            alertsList.innerHTML = "";
+            if (!Array.isArray(alerts) || alerts.length === 0) {
+                alertsList.innerHTML = `<li class="empty">No active alerts were generated from the current snapshot.</li>`;
+                return;
+            }
+
+            alerts.forEach((alert) => {
+                const item = document.createElement("li");
+                item.className = "alert-item";
+                item.innerHTML = `
+                    <strong>${escapeAttribute(alert.alert_type || "ALERT")} · ${escapeAttribute(alert.title || "Unknown target")}</strong>
+                    <span class="status-note">${escapeAttribute(alert.reason || "No reason provided")}</span>
+                `;
+                alertsList.appendChild(item);
+            });
+        }
+
+        function renderJobs(jobs) {
+            jobsList.innerHTML = "";
+            if (!Array.isArray(jobs) || jobs.length === 0) {
+                jobsList.innerHTML = `<li class="empty">No endpoint jobs have been created yet.</li>`;
+                return;
+            }
+
+            jobs.forEach((job) => {
+                const item = document.createElement("li");
+                item.className = "job-item";
+                const resultMessage = job.result && job.result.error_message
+                    ? job.result.error_message
+                    : (job.result && job.result.success === false ? "Agent execution failed" : "");
+                const approvalButton = job.approval_status === "pending"
+                    ? `<span class="status-note">Awaiting approval through the OpenClaw operator.</span>`
+                    : "";
+                item.innerHTML = `
+                    <strong>${escapeAttribute(job.job_type || "job")} · ${escapeAttribute(job.device_uid || "unknown-device")}</strong>
+                    <div class="job-meta">
+                        <span class="pill ${riskClass(job.status === "failed" ? "HIGH" : job.status === "completed" ? "LOW" : "MEDIUM")}">${escapeAttribute(job.status || "unknown")}</span>
+                        <span>Approval: ${escapeAttribute(job.approval_status || "unknown")}</span>
+                        <span>Requested by: ${escapeAttribute(job.requested_by || "system")}</span>
+                        <span>${escapeAttribute(job.updated_at || job.created_at || "Unknown time")}</span>
+                    </div>
+                    <div class="status-note" style="margin-top: 8px;">${escapeAttribute(resultMessage || job.error_message || "No execution notes available.")}</div>
+                    <div style="margin-top: 10px;">${approvalButton}</div>
+                `;
+                jobsList.appendChild(item);
+            });
+        }
+
+        function renderCriticalFindings(findings) {
+            criticalList.innerHTML = "";
+            if (!Array.isArray(findings) || findings.length === 0) {
+                criticalList.innerHTML = `<li class="empty">No critical findings in the current dataset.</li>`;
+                return;
+            }
+
+            findings.forEach((finding) => {
+                const item = document.createElement("li");
+                item.className = "critical-item";
+                item.innerHTML = `<strong>${escapeAttribute(finding)}</strong><span class="status-note">Critical risk surfaced in the backend summary.</span>`;
+                criticalList.appendChild(item);
+            });
+        }
+
+        function updateUI(data) {
+            const summary = data.summary || {};
+            const snapshot = data.snapshot || {};
+            const autoScan = data.auto_scan || {};
+            sourceLabel.textContent = data.source_label || "Unknown source";
+            heroRisk.textContent = summary.overall_risk_level || "UNKNOWN";
+            totalDevices.textContent = summary.total_devices ?? 0;
+            vulnerableDevices.textContent = summary.vulnerable_devices ?? 0;
+            riskScore.textContent = summary.overall_risk_score ?? 0;
+            criticalCount.textContent = (summary.critical_findings || []).length;
+            const snapshotText = snapshot.captured_at_display
+                ? `Snapshot: ${snapshot.captured_at_display} (${formatAge(snapshot.age_seconds)})`
+                : "Snapshot time unavailable";
+            snapshotMeta.textContent = snapshotText;
+            snapshotMeta.className = snapshot.is_stale ? "status-note stale-note" : "status-note";
+            tableStatus.textContent = snapshot.is_stale
+                ? `Loaded ${Array.isArray(data.devices) ? data.devices.length : 0} devices · stale snapshot`
+                : `Loaded ${Array.isArray(data.devices) ? data.devices.length : 0} devices`;
+            agentTarget.textContent = data.agent && data.agent.target ? data.agent.target : "Not configured";
+            agentMode.textContent = data.agent
+                ? `Mode: ${data.agent.mode || "unknown"} · Token: ${data.agent.token_configured ? "configured" : "missing"}${data.agent.installed_on ? ` · Installed on: ${data.agent.installed_on}` : ""}`
+                : "Agent metadata unavailable";
+            autoScanMinutesInput.value = autoScan.interval_minutes || 60;
+            toggleAutoScanButton.dataset.enabled = autoScan.enabled ? "true" : "false";
+            toggleAutoScanButton.textContent = autoScan.enabled
+                ? `Auto Scan: On (${autoScan.interval_minutes || 60}m)`
+                : "Auto Scan: Off";
+            if (autoScan.running) {
+                autoScanStatus.textContent = `Automatic scan is running now. Interval: ${autoScan.interval_display || "1h"}.`;
+            } else if (autoScan.enabled) {
+                autoScanStatus.textContent = `Automatic scan runs every ${autoScan.interval_display || "1h"}. Next run: ${formatTimestamp(autoScan.next_run_at)}.`;
+            } else {
+                autoScanStatus.textContent = "Automatic network scans are off.";
+            }
+            if (autoScan.last_error_message) {
+                autoScanStatus.textContent += ` Last error: ${autoScan.last_error_message}`;
+            }
+
+            renderDevices(data.devices || [], data.endpoints || []);
+            renderAlerts(data.alerts || []);
+            renderJobs(data.jobs || []);
+            renderCriticalFindings(summary.critical_findings || []);
+
+            if (snapshot.is_stale && !automaticSnapshotRefreshAttempted) {
+                refreshSnapshot(refreshSnapshotButton, { automatic: true });
+            }
+        }
+
+        async function postJson(url, payload) {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const responsePayload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const message = responsePayload.error_message || responsePayload.message || `Request failed with ${response.status}`;
+                throw new Error(message);
+            }
+            return responsePayload;
+        }
+
+        async function submitScan(button) {
+            const encodedDevice = button.dataset.device;
+            if (!encodedDevice) return;
+            const payload = JSON.parse(decodeURIComponent(encodedDevice));
+            button.disabled = true;
+            const originalText = button.textContent;
+            button.textContent = "Running...";
+            try {
+                await postJson("/api/jobs/scan", payload);
+                hideError();
+                await fetchDashboard();
+            } catch (error) {
+                showError(`Agent scan failed: ${error.message}`);
+            } finally {
+                button.disabled = false;
+                button.textContent = originalText;
+            }
+        }
+
+        async function refreshSnapshot(button, options = {}) {
+            const automatic = Boolean(options.automatic);
+            button.disabled = true;
+            const originalText = button.textContent;
+            button.textContent = automatic ? "Checking..." : "Refreshing...";
+            try {
+                const result = await postJson("/api/dashboard/refresh", {});
+                hideError();
+                automaticSnapshotRefreshAttempted = true;
+                tableStatus.textContent = `Refreshed snapshot from ${result.packet_count ?? 0} packets and ${result.discovered_count ?? 0} discovered devices`;
+                await fetchDashboard();
+            } catch (error) {
+                automaticSnapshotRefreshAttempted = true;
+                showError(`${automatic ? "Automatic" : "Manual"} snapshot refresh failed: ${error.message}`);
+            } finally {
+                button.disabled = false;
+                button.textContent = originalText;
+            }
+        }
+
+        async function toggleAutoScan(button) {
+            const nextEnabled = button.dataset.enabled !== "true";
+            button.disabled = true;
+            const originalText = button.textContent;
+            button.textContent = nextEnabled ? "Enabling..." : "Disabling...";
+            const requestedMinutes = Number.parseInt(autoScanMinutesInput.value, 10);
+            try {
+                const payload = { enabled: nextEnabled };
+                if (Number.isFinite(requestedMinutes) && requestedMinutes > 0) {
+                    payload.interval_minutes = requestedMinutes;
+                }
+                await postJson("/api/dashboard/auto-scan", payload);
+                hideError();
+                await fetchDashboard();
+            } catch (error) {
+                showError(`Automatic scan update failed: ${error.message}`);
+                button.textContent = originalText;
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function saveAutoScanInterval(button) {
+            const requestedMinutes = Number.parseInt(autoScanMinutesInput.value, 10);
+            if (!Number.isFinite(requestedMinutes) || requestedMinutes <= 0) {
+                showError("Automatic scan interval must be a positive number of minutes.");
+                return;
+            }
+            button.disabled = true;
+            const originalText = button.textContent;
+            button.textContent = "Saving...";
+            try {
+                await postJson("/api/dashboard/auto-scan", { interval_minutes: requestedMinutes });
+                hideError();
+                await fetchDashboard();
+            } catch (error) {
+                showError(`Automatic scan interval update failed: ${error.message}`);
+                button.textContent = originalText;
+            } finally {
+                button.disabled = false;
+                button.textContent = originalText;
+            }
+        }
+
+        async function fetchDashboard() {
+            try {
+                const response = await fetch("/api/dashboard", { cache: "no-store" });
+                if (!response.ok) {
+                    throw new Error(`Dashboard API returned ${response.status}`);
+                }
+                const payload = await response.json();
+                hideError();
+                updateUI(payload);
+            } catch (error) {
+                showError(`Failed to load dashboard data: ${error.message}`);
+                tableStatus.textContent = "Unable to refresh";
+            }
+        }
+
+        devicesBody.addEventListener("click", (event) => {
+            const scanButton = event.target.closest("button[data-action='scan']");
+            if (scanButton) {
+                submitScan(scanButton);
+                return;
+            }
+        });
+
+        refreshSnapshotButton.addEventListener("click", () => {
+            refreshSnapshot(refreshSnapshotButton);
+        });
+
+        toggleAutoScanButton.addEventListener("click", () => {
+            toggleAutoScan(toggleAutoScanButton);
+        });
+
+        saveAutoScanButton.addEventListener("click", () => {
+            saveAutoScanInterval(saveAutoScanButton);
+        });
+
+        fetchDashboard();
+        setInterval(fetchDashboard, 5000);
+    </script>
+</body>
+</html>
