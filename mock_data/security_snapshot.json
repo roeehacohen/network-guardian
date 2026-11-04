@@ -1,0 +1,69 @@
+{
+  "devices": [
+    {
+      "device_ip": "192.168.1.10",
+      "hostname": "office-workstation",
+      "mac_address": "48:e1:5c:77:ef:fe",
+      "services_detected": ["https", "dns", "ssh"],
+      "open_ports": [22, 443],
+      "cves_found": [
+        {
+          "cve_id": "CVE-2024-6387",
+          "severity": "HIGH",
+          "cvss_score": 8.1,
+          "description": "OpenSSH race condition vulnerability affecting exposed SSH services."
+        }
+      ],
+      "cvss_max": 8.1,
+      "risk_level": "HIGH",
+      "reason": "services=https, dns, ssh; max_cvss=8.1; high_or_critical_cves=1",
+      "last_seen": "2026-03-20T12:14:00Z"
+    },
+    {
+      "device_ip": "192.168.1.22",
+      "hostname": "living-room-tv",
+      "mac_address": "c8:a3:62:ee:1a:ba",
+      "services_detected": ["https", "http"],
+      "open_ports": [80, 443],
+      "cves_found": [],
+      "cvss_max": 0.0,
+      "risk_level": "LOW",
+      "reason": "services=https, http; no known vulnerable services detected",
+      "last_seen": "2026-03-20T12:12:41Z"
+    },
+    {
+      "device_ip": "192.168.1.45",
+      "hostname": "nas-backup",
+      "mac_address": "90:9f:33:ab:11:22",
+      "services_detected": ["smb", "https"],
+      "open_ports": [445, 443],
+      "cves_found": [
+        {
+          "cve_id": "CVE-2023-23397",
+          "severity": "CRITICAL",
+          "cvss_score": 9.8,
+          "description": "Privilege escalation issue affecting exposed Microsoft-related file handling workflows."
+        },
+        {
+          "cve_id": "CVE-2024-21410",
+          "severity": "HIGH",
+          "cvss_score": 8.4,
+          "description": "Remote code execution issue associated with SMB-exposed environments."
+        }
+      ],
+      "cvss_max": 9.8,
+      "risk_level": "CRITICAL",
+      "reason": "services=smb, https; max_cvss=9.8; high_or_critical_cves=2; repeated_high_risk_service_exposure=7",
+      "last_seen": "2026-03-20T12:15:13Z"
+    }
+  ],
+  "network_summary": {
+    "total_devices": 3,
+    "vulnerable_devices": 2,
+    "critical_findings": ["192.168.1.45"],
+    "vulnerable_services_detected": ["https", "smb", "ssh"],
+    "overall_network_risk": "CRITICAL",
+    "overall_risk_score": 95,
+    "risky_devices": ["192.168.1.10", "192.168.1.45"]
+  }
+}
