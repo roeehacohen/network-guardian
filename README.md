@@ -42,15 +42,15 @@ storage; passing tests does not establish real-router or production validation.
 ### Architecture at a glance
 
 ```mermaid
-flowchart LR
-    Packets[Scapy packet metadata] --> Tracker[Device tracker]
-    Tracker --> Detection[Behavioral rules]
-    NVD[NVD enrichment and cache] --> Detection
-    Detection --> Persistence[SQLite alerts and jobs]
-    Persistence --> Adapter[Backend and OpenClaw adapters]
-    Adapter --> UI[Flask and PySide6 dashboards]
-    Adapter --> Approval[Operator approval]
-    Approval --> Agent[Authenticated endpoint agent]
+flowchart TD
+    Packets["Scapy packet metadata"] --> Tracker["Device tracker"]
+    Tracker --> Detection["Behavioral rules"]
+    NVD["NVD enrichment and cache"] --> Detection
+    Detection --> Persistence["SQLite alerts and jobs"]
+    Persistence --> Adapter["Backend and OpenClaw adapters"]
+    Adapter --> UI["Flask and PySide6 dashboards"]
+    Adapter --> Approval["Operator approval"]
+    Approval --> Agent["Authenticated endpoint agent"]
 ```
 
 The newer monitoring entrypoint persists alerts to SQLite. Dashboard snapshots
