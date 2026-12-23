@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 import os
@@ -17,6 +18,21 @@ from integrations.nvd_client import NVDClient
 from models.entities import CVERecord
 from utils.config import NVDConfig
 from utils.storage import JSONStorage
+
+
+def test_sample_snapshot_matches_current_risk_calculations():
+    path = Path(__file__).resolve().parents[1] / "mock_data" / "security_snapshot.json"
+    sample = JSONStorage(path).read()
+    engine = flow.RiskEngine()
+    assessments = []
+    for device in sample["devices"]:
+        assessment = engine.assess_device(
+            device["device_ip"], device["services_detected"], device["cves_found"]
+        )
+        assert device["risk_level"] == assessment.risk_level
+        assert device["reason"] == assessment.reason
+        assessments.append(assessment)
+    assert sample["network_summary"] == engine.assess_network(assessments)
 
 
 @pytest.fixture

@@ -4,11 +4,6 @@
     "10.0.0.0/8",
     "172.16.0.0/12"
   ],
-  "trusted_domains": [
-    "apple.com",
-    "icloud.com"
-  ],
-  "trusted_ips": [],
   "packet_store_enabled": false,
   "nvd": {
     "base_url": "https://services.nvd.nist.gov/rest/json/cves/2.0",

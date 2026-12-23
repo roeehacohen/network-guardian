@@ -29,12 +29,10 @@ on an authorized network.
 
 ## Tests and continuous integration
 
-The Ubuntu run
-passed **425 tests with 96.57% statement coverage** on both Python 3.11 and
-3.12. Each Python version
-runs independently. The [workflow](.github/workflows/ci.yml) requires at least
-**95% aggregate statement coverage** across the application, including the
-desktop UI and legacy modules.
+The suite currently includes **428 tests**. Clean local runs on Python 3.11
+and 3.12 measured **97.51% statement coverage**. The [workflow](.github/workflows/ci.yml)
+runs both Python versions independently and requires **95% aggregate statement
+coverage** across the application, including the desktop UI and legacy modules.
 
 To reproduce the full suite, start in the project root with the virtual
 environment activated. On **Ubuntu**, install the Qt runtime libraries first.
@@ -80,6 +78,12 @@ flowchart TD
     Jobs --> Approval["Operator approval"]
     Approval --> Agent["Endpoint agent"]
 ```
+
+The web and desktop apps use the same inventory adapter. It combines the latest
+snapshot with router records through `merge_device_inventory`. If no live
+snapshot is available, the dashboards label the sample data explicitly.
+Monitoring alerts and job results use SQLite. The dashboard reads its device
+snapshot from JSON.
 
 ### Reading the results
 
@@ -136,7 +140,7 @@ platform-specific permissions. The image must be validated with Docker locally.
 ```bash
 python gui_main.py                      # Local web dashboard
 python guardian_main.py --once          # Live backend cycle; capture permissions needed
-NETWORK_GUARDIAN_AGENT_TOKEN=dev-token python -m agent.main
+python -m agent.main                    # Requires NETWORK_GUARDIAN_AGENT_TOKEN
 ```
 
 For the optional Qt desktop UI, follow the [Qt setup steps](#tests-and-continuous-integration)
@@ -146,4 +150,5 @@ returns exit code 1 if the monitoring cycle raises an exception.
 ## Further reading
 
 - [Deployment, configuration, and integration guide](docs/deployment-guide.md)
+- [OpenClaw integration and approval flow](docs/deployment-guide.md#openclaw-integration)
 - [OpenClaw skill contract](SKILL.md)

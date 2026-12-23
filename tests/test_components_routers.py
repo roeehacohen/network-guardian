@@ -79,15 +79,26 @@ def test_router_registry_resolves_models_and_rejects_invalid_configs(monkeypatch
     assert create("missing", {}, LOGGER) is None
 
 
+def test_tplink_defaults_to_router_address_without_mutating_config():
+    config = {"password": "fixture"}
+    router = tplink_archer_driver.TPLinkArcherDriver(config, LOGGER)
+    assert router.base_url == "http://192.168.0.1"
+    assert router.config == config == {"password": "fixture"}
+
+
+def test_tplink_rejects_non_text_password_like_other_browser_drivers():
+    with pytest.raises(ValueError, match="password"):
+        tplink_archer_driver.TPLinkArcherDriver({"password": 123}, LOGGER)
+
+
 @pytest.fixture(
     params=[
-        (tplink_archer_driver, tplink_archer_driver.TPLinkArcherDriver),
-        (web_ui_router_driver, web_ui_router_driver.WebUIRouterDriver),
+        tplink_archer_driver.TPLinkArcherDriver,
+        web_ui_router_driver.WebUIRouterDriver,
     ]
 )
 def browser_driver(request):
-    module, cls = request.param
-    return module, cls(
+    return request.param(
         {"base_url": "https://router.invalid", "password": "fixture"}, LOGGER
     )
 
@@ -99,20 +110,20 @@ def test_web_driver_requires_complete_settings(config):
 
 
 def test_driver_reuses_browser_until_close(browser_driver, monkeypatch):
-    module, router = browser_driver
+    router = browser_driver
     first, second = Mock(), Mock()
     browsers = iter([first, second])
     monkeypatch.setattr(
-        module,
+        web_ui_router_driver,
         "webdriver",
         SimpleNamespace(
             ChromeOptions=Mock,
             Chrome=lambda **options: next(browsers),
         ),
     )
-    monkeypatch.setattr(module, "ChromeService", SimpleNamespace)
+    monkeypatch.setattr(web_ui_router_driver, "ChromeService", SimpleNamespace)
     monkeypatch.setattr(
-        module,
+        web_ui_router_driver,
         "ChromeDriverManager",
         lambda: SimpleNamespace(install=lambda: "managed"),
     )
@@ -127,11 +138,11 @@ def test_driver_reuses_browser_until_close(browser_driver, monkeypatch):
 
 
 def test_missing_browser_dependencies_are_reported(browser_driver, monkeypatch):
-    module, router = browser_driver
-    monkeypatch.setattr(module, "webdriver", None)
+    router = browser_driver
+    monkeypatch.setattr(web_ui_router_driver, "webdriver", None)
     with pytest.raises(RuntimeError, match="Selenium"):
         router._get_driver()
-    monkeypatch.setattr(module, "ChromeDriverManager", None)
+    monkeypatch.setattr(web_ui_router_driver, "ChromeDriverManager", None)
     with pytest.raises(RuntimeError, match="webdriver-manager"):
         router._build_driver_service()
 

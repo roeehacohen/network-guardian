@@ -1,5 +1,9 @@
 # Deployment and integration guide
 
+Start with the [architecture diagram](../README.md#how-the-system-works)
+and the [sample dashboard](../README.md#try-the-dashboard). Device names and
+hardware addresses in the bundled examples are synthetic.
+
 ## Capabilities
 
 - Passive packet capture and metadata extraction
@@ -10,7 +14,7 @@
 - Threat-intelligence correlation for outbound traffic
 - Persistent endpoint job tracking for scan and remediation workflows
 - Standalone endpoint agent with authenticated local execution
-- Web-triggered endpoint scans and approval-driven remediation jobs
+- Web requests for endpoint scans and remediation, subject to operator approval
 - Desktop dashboard built with PySide6
 - Web dashboard built with Flask
 - OpenClaw-ready skill and adapter structure for reuse inside the OpenClaw environment
@@ -31,7 +35,8 @@ Core packages are defined in `requirements.txt`:
 
 Development dependencies are defined in `requirements-dev.txt`:
 
-- `pytest` for automated tests
+- `pytest` and `coverage` for automated tests and coverage reports
+- `ruff` for linting and `build` for packaging
 
 ## Python Version
 
@@ -63,8 +68,8 @@ This section explains the full flow from installing the main controller machine 
 1. copy the full `network-guardian/` project directory to the main machine
 2. create and activate a Python 3.11+ virtual environment
 3. install `requirements.txt`
-4. optionally install `requirements-dev.txt` if you want to run tests
-5. decide on one shared agent token value that will be reused on every endpoint agent and on the main machine
+4. follow the [test setup](../README.md#tests-and-continuous-integration) to include desktop tests
+5. for endpoint jobs, provide the matching agent token through the environment on both machines
 
 Example:
 
@@ -74,9 +79,12 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt
-export ROUTER_PASSWORD='your-router-password'
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
 ```
+
+The commands below assume the controller and agent processes inherit
+`NETWORK_GUARDIAN_AGENT_TOKEN` from their environments. Router integration
+also reads `ROUTER_PASSWORD` on the controller. Keep both values out of
+version control. The sample dashboard requires neither variable.
 
 ### Step 2: Choose The Controller-To-Agent Routing Mode
 
@@ -187,7 +195,6 @@ python -m pip install Flask psutil requests
 On the remote machine:
 
 ```bash
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
 export NETWORK_GUARDIAN_AGENT_HOST='0.0.0.0'
 export NETWORK_GUARDIAN_AGENT_PORT='8090'
 python -m agent.main
@@ -220,16 +227,12 @@ You should get a JSON response with `status: ok`.
 On the main machine, in a shell that already contains the same `NETWORK_GUARDIAN_AGENT_TOKEN`:
 
 ```bash
-export ROUTER_PASSWORD='your-router-password'
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
 python gui_main.py
 ```
 
 If the web dashboard needs live packet capture or active discovery permissions, start it with:
 
 ```bash
-export ROUTER_PASSWORD='your-router-password'
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
 sudo -E python3 gui_main.py
 ```
 
@@ -238,21 +241,15 @@ sudo -E python3 gui_main.py
 If you want the desktop UI instead:
 
 ```bash
-export ROUTER_PASSWORD='your-router-password'
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
 python -m gui.app
 ```
 
 ### Step 9: Use The Agent From The Dashboard
 
-When you click `Run Agent Scan`:
-
-1. the main machine creates an endpoint job
-2. the controller sends an authenticated HTTP request to the target agent
-3. the agent runs `scan_endpoint` locally on the target machine
-4. the findings are returned to the main machine and stored as the job result
-
-This means the scan runs on the target machine itself, not on the main controller machine.
+1. Choose **Run Agent Scan** on the device card. The controller creates a pending job.
+2. Review the device and job in OpenClaw. A trusted operator must approve the request.
+3. The controller claims the approved job and sends it to the target agent.
+4. The agent runs the job locally. The controller stores the result in SQLite.
 
 ### Step 10: Understand What The Agent Scan Actually Does
 
@@ -274,8 +271,8 @@ To verify the full setup:
 1. open the dashboard on the main machine
 2. confirm the target machine is reachable on `http://<agent-ip>:8090/health`
 3. click `Run Agent Scan`
-4. confirm that a new endpoint job appears
-5. confirm that the job completes and returns findings or `finding_count: 0`
+4. verify that a new job appears as pending and review it in OpenClaw
+5. after operator approval, check the terminal status and stored result
 
 If router integration is configured correctly, the dashboard should be able to refresh connected-client inventory from the router and merge that inventory with the local discovery snapshot.
 
@@ -342,19 +339,11 @@ If you want the dashboard to call a local endpoint agent, start it from a shell 
 
 ### Endpoint Agent
 
+Set `NETWORK_GUARDIAN_AGENT_TOKEN` in the agent environment before starting it.
+The controller needs the matching value for bearer authentication.
+
 ```bash
-export NETWORK_GUARDIAN_AGENT_TOKEN=<set-a-unique-token>
 python -m agent.main
-```
-
-`NETWORK_GUARDIAN_AGENT_TOKEN` is not issued by a third party. You choose it yourself and reuse the same value on both sides:
-
-- the endpoint agent reads it from the environment and accepts only matching bearer tokens
-- the dashboard/controller reads the same environment variable and sends it to the agent
-
-Example:
-
-```bash
 ```
 
 Default URL:
@@ -381,88 +370,16 @@ export NETWORK_GUARDIAN_AGENT_QUARANTINE_DIR=/var/lib/network-guardian/quarantin
 
 For process-managed or production-style deployments, import the WSGI app from `agent.wsgi:app` instead of relying on the CLI wrapper.
 
-### Local Startup Example
+### Local and remote agent jobs
 
-Terminal 1: start the endpoint agent
+Start the agent on the target machine and the controller on the main machine.
+For local testing, use two terminals on the same host. The
+[controller configuration](#endpoint-agent-configuration) selects a fixed
+agent or a per-device target. A shared agent URL alone does not tell you which
+inventory device hosts the agent.
 
-```bash
-export ROUTER_PASSWORD='your-router-password'
-python -m agent.main
-```
-
-Terminal 2: start the dashboard/controller with the same agent token
-
-```bash
-export ROUTER_PASSWORD='your-router-password'
-python gui_main.py
-```
-
-If live capture does not work without elevation, use:
-
-```bash
-export ROUTER_PASSWORD='your-router-password'
-sudo -E python3 gui_main.py
-```
-
-With this setup:
-
-- `Run Agent Scan` can authenticate to the local agent
-- router inventory refresh can use the real router driver when `ROUTER_PASSWORD` is valid
-
-If the dashboard can match the running agent to one inventory device, the web UI shows `Installed on: ...` in the summary and marks that specific device as the local agent host. A shared fixed agent target is shown separately and does not mean every device has an installed agent.
-
-### Remote Agent Flow
-
-`Run Agent Scan` can also target a different machine, not just the controller host.
-
-The flow is:
-
-1. start the endpoint agent on the target machine
-2. start the dashboard/controller on the main machine
-3. make sure both sides use the same `NETWORK_GUARDIAN_AGENT_TOKEN`
-4. make sure the controller can reach the target agent over the network
-5. click `Run Agent Scan` in the dashboard
-
-When this is configured correctly, the scan runs on the target machine itself and the findings are returned to the controller as an endpoint job result.
-
-Two controller-to-agent routing modes are supported:
-
-- fixed target mode: set `endpoint_agent.base_url` to a specific agent such as `http://192.168.1.50:8090`
-- per-device mode: omit `base_url` and let the controller fall back to the selected device IP plus port `8090`
-
-Example remote setup:
-
-Target machine:
-
-```bash
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
-export NETWORK_GUARDIAN_AGENT_HOST='0.0.0.0'
-export NETWORK_GUARDIAN_AGENT_PORT='8090'
-python -m agent.main
-```
-
-Main machine:
-
-```bash
-export ROUTER_PASSWORD='your-router-password'
-export NETWORK_GUARDIAN_AGENT_TOKEN='shared-agent-token'
-python gui_main.py
-```
-
-The main machine must be able to reach the target machine on the agent port, and any host firewall on the target must allow that traffic.
-
-### What The Agent Scan Does
-
-`Run Agent Scan` is an endpoint IOC-style scan, not a full commercial antivirus engine.
-
-The current scan path checks:
-
-- running processes
-- executable hashes
-- active network connections
-- matches against cached threat-intelligence indicators
-
-It is useful for endpoint triage and suspicious-artifact detection, but it should not be described as a full antivirus replacement.
+When it can match the running agent to a device, the dashboard shows
+`Installed on` in the summary. Review pending jobs in OpenClaw before approval.
 
 ### Low-Level Monitor
 
@@ -502,7 +419,9 @@ Both dashboard modes read the same backend-oriented JSON files:
 1. `network_alerts.json`
 2. `mock_data/security_snapshot.json`
 
-The dashboards use `integration/backend_adapter.py` to normalize those files into GUI-facing models.
+The dashboards read the live snapshot first and fall back to the sample when
+needed. The backend adapter calls `merge_device_inventory` to combine snapshot
+and router records, then builds the same view models for both dashboards.
 
 For the web dashboard, automatic-scan scheduler settings are stored separately in `dashboard_auto_scan.json`.
 
@@ -510,25 +429,28 @@ For the web dashboard, automatic-scan scheduler settings are stored separately i
 
 OpenClaw should use `openclaw_adapter.py` as the stable project entrypoint. That file re-exports the dedicated adapter from `integration/openclaw_adapter.py`.
 
-The adapter exposes one normalized contract with these top-level sections:
+The adapter builds a status response from one inventory snapshot. It uses
+all pending jobs and alerts for recommendations before trimming lists for
+display. `pending_approvals_omitted` gives the number of pending requests
+outside the displayed list.
 
-- `status`
-- `summary`
-- `devices`
-- `alerts`
-- `jobs`
-- `endpoints`
-- `agent`
-- `capabilities`
-- `actions`
+Web submissions create pending jobs. After operator review, the OpenClaw
+adapter's `approve_job` method records approval. A conditional database update
+allows one worker to claim the job. The controller persists the terminal state
+and result together. Repeated approval of a completed job returns its existing
+result. If a worker stops before recording the result, check the endpoint
+before submitting another job.
 
-The adapter also exposes controlled action methods for:
+## Configuration compatibility
 
-- endpoint scans
-- remediation job creation
-- approval of pending jobs
+The monitor reads network ranges, detection windows, storage settings and
+NVD options from the [sample configuration](../config.example.json). Set
+`packet_store_enabled` to the JSON boolean `true` to retain up to 10,000 packet
+metadata records per device within the retention window.
 
-This keeps OpenClaw-specific orchestration isolated in the adapter layer while the core monitoring, detection, enrichment, and GUI layers remain independently runnable.
+Older JSON files with `trusted_domains` or `trusted_ips` still load. These
+unused settings never filtered observations. Python callers should remove
+both arguments from `MonitoringConfig` and use keywords for the other fields.
 
 ## Endpoint Agent Configuration
 
@@ -549,13 +471,8 @@ The endpoint agent itself is configured through environment variables rather tha
 
 ## Router Configuration And Secrets
 
-Router model and IP settings belong in `config.json` or `config.example.json`, but the router password does not.
-
-Set the router password through:
-
-```bash
-export ROUTER_PASSWORD=<set-the-router-admin-password>
-```
+Use [config.example.json](../config.example.json) as a template for a local
+`config.json`. Supply `ROUTER_PASSWORD` through the controller environment.
 
 The controller injects this value at runtime and does not persist it back into `config.json`.
 
@@ -645,7 +562,9 @@ and it tries both `GET` and `POST` when needed.
 
 If one mesh node returns clients and another does not, the dashboard still merges whatever authoritative router data it can collect and falls back to local active/passive discovery for the missing node.
 
-For Selenium-based router drivers:
+The TP-Link Archer driver inherits the shared browser driver and defaults to
+`http://192.168.0.1` when no address is configured. Both require a nonempty
+text password. For Selenium-based router drivers:
 
 - install Google Chrome or Chromium
 - install the Python dependencies from `requirements.txt`
@@ -655,13 +574,8 @@ For Selenium-based router drivers:
 
 The management endpoints that configure router drivers require an API key in the `X-API-Key` header.
 
-Set the expected key through:
-
-```bash
-export NETWORK_GUARDIAN_MANAGEMENT_API_KEY=<set-a-management-api-key>
-```
-
-Requests without a valid `X-API-Key` header are rejected.
+Configure `NETWORK_GUARDIAN_MANAGEMENT_API_KEY` in the environment for the
+standalone management portals. The main dashboard uses separate routes.
 
 ## Web Job APIs
 
@@ -669,63 +583,32 @@ The Flask dashboard now exposes controller-side job routes:
 
 - `GET /api/jobs` to list recent endpoint jobs
 - `GET /api/jobs/<job_id>` to inspect one job and its result
-- `POST /api/jobs/scan` to create and execute one endpoint scan job
-- `POST /api/jobs/remediate` to create a remediation job
-- `POST /api/jobs/<job_id>/approve` to approve and execute one pending job
+- `POST /api/jobs/scan` to request an endpoint scan
+- `POST /api/jobs/remediate` to request remediation
 
-The dashboard UI uses these routes directly for per-device scans, remediation requests, and approval actions.
+Both POST routes return HTTP 202 for accepted requests. Approval happens
+through [OpenClaw](#openclaw-integration).
 
 ## Output Files
 
 - `network_alerts.json` stores the main security snapshot consumed by the dashboards
 - `network_audit.json` stores audit-oriented monitoring output
 - `nvd_cache.json` stores cached vulnerability records
-- `endpoint_jobs.json` stores persistent controller-side endpoint jobs and results
+- `network_guardian.db` is the default SQLite store for controller jobs and results
 - `integrations/threat_intel_cache.json` stores cached threat-intelligence feed data
 
 ## Expected Snapshot Shape
 
-The dashboard expects a payload shaped like this:
-
-```json
-{
-  "devices": [
-    {
-      "device_ip": "192.168.1.45",
-      "hostname": "nas-backup",
-      "mac_address": "02:00:00:01:00:02",
-      "services_detected": ["smb", "https"],
-      "open_ports": [139, 445, 443],
-      "cves_found": [
-        {
-          "cve_id": "CVE-2025-20488",
-          "severity": "CRITICAL",
-          "cvss_score": 9.8,
-          "description": "Example vulnerability description."
-        }
-      ],
-      "risk_level": "CRITICAL",
-      "reason": "High-value storage device with critical SMB exposure",
-      "last_seen": "2026-03-20T10:15:00Z"
-    }
-  ],
-  "network_summary": {
-    "total_devices": 3,
-    "vulnerable_devices": 2,
-    "critical_findings": ["192.168.1.45"],
-    "overall_network_risk": "CRITICAL",
-    "overall_risk_score": 95
-  }
-}
-```
+See the [complete sample snapshot](../mock_data/security_snapshot.json).
+Each device has an assessment and the `network_summary` aggregates those
+assessments. The test suite recalculates the sample risk levels, explanations,
+and overall summary with the same risk engine used by the application.
 
 ## Development and Testing
 
-Run the full test suite with:
-
-```bash
-pytest -q
-```
+Follow the [CI reproduction steps](../README.md#tests-and-continuous-integration)
+to install the Qt dependencies, run the offline suite and check aggregate
+coverage. The tests exercise simulated devices and temporary data stores.
 
 ## Notes
 

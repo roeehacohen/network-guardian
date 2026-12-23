@@ -50,8 +50,6 @@ class MonitoringConfig:
     """Top-level application configuration."""
 
     internal_networks: tuple[str, ...] = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    trusted_domains: tuple[str, ...] = ()
-    trusted_ips: tuple[str, ...] = ()
     packet_store_enabled: bool = False
     nvd: NVDConfig = field(default_factory=NVDConfig)
     detection: DetectionConfig = field(default_factory=DetectionConfig)
@@ -63,8 +61,6 @@ class MonitoringConfig:
             raw = json.load(handle)
         return cls(
             internal_networks=tuple(raw.get("internal_networks", cls.internal_networks)),
-            trusted_domains=tuple(raw.get("trusted_domains", ())),
-            trusted_ips=tuple(raw.get("trusted_ips", ())),
             packet_store_enabled=raw.get("packet_store_enabled") is True,
             nvd=_load_nvd_config(raw.get("nvd", {})),
             detection=_load_detection_config(raw.get("detection", {})),

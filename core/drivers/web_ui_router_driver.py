@@ -31,16 +31,18 @@ class WebUIRouterDriver(BaseActionDriver):
     Implements actions by automating a router's web UI.
     """
 
+    DEFAULT_BASE_URL: str | None = None
+
     def __init__(self, config: Dict[str, Any], logger: logging.Logger):
         self.logger = logger
         self.config = dict(config)
-        base_url = self.config.get("base_url") or self.config.get("ip")
+        base_url = self.config.get("base_url") or self.config.get("ip") or self.DEFAULT_BASE_URL
         if not isinstance(base_url, str) or not base_url:
-            raise ValueError("Router base_url or ip is required for WebUIRouterDriver.")
+            raise ValueError("Router base_url or ip is required.")
         self.base_url = self._normalize_base_url(base_url)
         password = self.config.get("password")
         if not isinstance(password, str) or not password:
-            raise ValueError("Router password is required for WebUIRouterDriver.")
+            raise ValueError("Router password is required.")
         self.password = password
         self._driver: Optional[WebDriver] = None
 

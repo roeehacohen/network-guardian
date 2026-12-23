@@ -28,7 +28,7 @@
       "cves_found": [],
       "cvss_max": 0.0,
       "risk_level": "LOW",
-      "reason": "services=https, http; no known vulnerable services detected",
+      "reason": "services=https, http",
       "last_seen": "2026-03-20T12:12:41Z"
     },
     {
@@ -53,7 +53,7 @@
       ],
       "cvss_max": 9.8,
       "risk_level": "CRITICAL",
-      "reason": "services=smb, https; max_cvss=9.8; high_or_critical_cves=2; repeated_high_risk_service_exposure=7",
+      "reason": "services=smb, https; max_cvss=9.8; high_or_critical_cves=2",
       "last_seen": "2026-03-20T12:15:13Z"
     }
   ],
@@ -61,7 +61,7 @@
     "total_devices": 3,
     "vulnerable_devices": 2,
     "critical_findings": ["192.168.1.45"],
-    "vulnerable_services_detected": ["https", "smb", "ssh"],
+    "vulnerable_services_detected": ["dns", "https", "smb", "ssh"],
     "overall_network_risk": "CRITICAL",
     "overall_risk_score": 95,
     "risky_devices": ["192.168.1.10", "192.168.1.45"]
