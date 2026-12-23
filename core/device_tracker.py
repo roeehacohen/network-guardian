@@ -7,11 +7,13 @@ import ipaddress
 import logging
 import time
 import uuid
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from models.entities import DeviceSnapshot, PacketMetadata
+from utils.config import DetectionConfig
 
 
 @dataclass
@@ -77,9 +79,37 @@ class TrackedDevice:
     """Behavioral state consumed by the advanced analyzer pipeline."""
 
     snapshot: DeviceSnapshot
-    packets: list[PacketMetadata] = field(default_factory=list)
+    packets: deque[PacketMetadata] = field(default_factory=lambda: deque(maxlen=10000))
+    traffic: deque[tuple[float, int]] = field(default_factory=deque)
+    queries: deque[tuple[float, str]] = field(default_factory=lambda: deque(maxlen=500))
+    connections: dict[tuple, float] = field(default_factory=dict)
+    updated: bool = False
     destination_timestamps: dict[str, list[float]] = field(default_factory=dict)
     dns_failures: list[float] = field(default_factory=list)
+
+    def trim(self, now: float, config: DetectionConfig) -> None:
+        """Drop expired observations and derive the counters used by the analyzer."""
+        self.traffic = deque((t, size) for t, size in self.traffic if t >= now - config.bandwidth_window_seconds)
+        self.snapshot.total_traffic_bytes = sum(size for _, size in self.traffic)
+        self.queries = deque(
+            ((t, q) for t, q in self.queries if t >= now - config.suspicious_dns_window_seconds),
+            maxlen=500,
+        )
+        self.snapshot.dns_queries = [query for _, query in self.queries]
+        self.dns_failures = [t for t in self.dns_failures if t >= now - config.failed_dns_window_seconds]
+        cutoff = now - config.beacon_window_seconds
+        self.connections = {key: t for key, t in self.connections.items() if t >= cutoff}
+        self.snapshot.connection_count = len(self.connections)
+        for dest, times in list(self.destination_timestamps.items()):
+            recent = [t for t in times if t >= cutoff]
+            if recent:
+                self.destination_timestamps[dest] = recent
+            else:
+                del self.destination_timestamps[dest]
+        retention = max(config.bandwidth_window_seconds, config.beacon_window_seconds,
+                        config.failed_dns_window_seconds, config.suspicious_dns_window_seconds)
+        while self.packets and self.packets[0].timestamp < now - retention:
+            self.packets.popleft()
 
 
 class DeviceTracker:
@@ -98,7 +128,12 @@ class DeviceTracker:
         self,
         internal_networks: Iterable[str] = (),
         logger: Optional[logging.Logger] = None,
+        *,
+        packet_store_enabled: bool = False,
+        connection_window_seconds: int = DetectionConfig.beacon_window_seconds,
     ) -> None:
+        self.packet_store_enabled = packet_store_enabled
+        self.connection_window_seconds = connection_window_seconds
         self.logger = logger or logging.getLogger(__name__)
         self.internal_networks = self._parse_networks(internal_networks)
         self.devices_by_uid: dict[str, DeviceProfile] = {}
@@ -128,23 +163,34 @@ class DeviceTracker:
         else:
             snapshot.first_seen = min(snapshot.first_seen, packet.timestamp)
         snapshot.last_seen = max(snapshot.last_seen, packet.timestamp)
+        tracked.updated = True
+        snapshot.is_new = not tracked.traffic
+        tracked.traffic.append((packet.timestamp, packet.size))
         snapshot.total_traffic_bytes += packet.size
-        snapshot.connection_count += 1
-        snapshot.is_new = len(tracked.packets) == 0
 
         service = packet.service_hint or self._infer_service(packet)
         if service:
             snapshot.services.add(service)
 
         if packet.dns_query:
-            snapshot.dns_queries.append(packet.dns_query)
+            tracked.queries.append((packet.timestamp, packet.dns_query))
         if packet.dns_response_code not in (None, 0):
             tracked.dns_failures.append(packet.timestamp)
 
-        destination_ip = packet.dst_ip if device_ip == packet.src_ip else packet.src_ip
-        if destination_ip:
-            tracked.destination_timestamps.setdefault(destination_ip, []).append(packet.timestamp)
-        tracked.packets.append(packet)
+        # Canonical endpoint order makes a reply part of the same flow.
+        outbound = device_ip == packet.src_ip
+        remote = packet.dst_ip if outbound else packet.src_ip
+        local_port, remote_port = ((packet.src_port, packet.dst_port) if outbound
+                                   else (packet.dst_port, packet.src_port))
+        if remote and local_port is not None and remote_port is not None:
+            key = (packet.protocol, device_ip, local_port, remote, remote_port)
+            previous = tracked.connections.get(key)
+            if previous is None or packet.timestamp - previous > self.connection_window_seconds:
+                tracked.destination_timestamps.setdefault(remote, []).append(packet.timestamp)
+            tracked.connections[key] = max(previous, packet.timestamp) if previous is not None else packet.timestamp
+            snapshot.connection_count = len(tracked.connections)
+        if self.packet_store_enabled:
+            tracked.packets.append(packet)
 
         profile.last_seen = max(profile.last_seen, packet.timestamp)
 
@@ -272,7 +318,9 @@ class DeviceTracker:
         if base_snapshot.mac is None and other_snapshot.mac is not None:
             base_snapshot.mac = other_snapshot.mac
         base_snapshot.total_traffic_bytes += other_snapshot.total_traffic_bytes
-        base_snapshot.connection_count += other_snapshot.connection_count
+        for key, timestamp in other_tracked.connections.items():
+            base_tracked.connections[key] = max(timestamp, base_tracked.connections.get(key, timestamp))
+        base_snapshot.connection_count = len(base_tracked.connections)
         base_snapshot.services.update(other_snapshot.services)
         base_snapshot.dns_queries.extend(other_snapshot.dns_queries)
         if base_snapshot.first_seen == 0.0:
@@ -282,8 +330,12 @@ class DeviceTracker:
         base_snapshot.last_seen = max(base_snapshot.last_seen, other_snapshot.last_seen)
         base_snapshot.is_new = base_snapshot.is_new and other_snapshot.is_new
 
-        base_tracked.packets.extend(other_tracked.packets)
-        base_tracked.packets.sort(key=lambda packet: packet.timestamp)
+        base_tracked.updated |= other_tracked.updated
+        base_tracked.packets = deque(sorted(
+            [*base_tracked.packets, *other_tracked.packets], key=lambda packet: packet.timestamp
+        ), maxlen=10000)
+        base_tracked.traffic = deque(sorted([*base_tracked.traffic, *other_tracked.traffic]))
+        base_tracked.queries = deque(sorted([*base_tracked.queries, *other_tracked.queries]), maxlen=500)
         base_tracked.dns_failures.extend(other_tracked.dns_failures)
         base_tracked.dns_failures.sort()
         for destination, timestamps in other_tracked.destination_timestamps.items():

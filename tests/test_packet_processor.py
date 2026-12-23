@@ -16,13 +16,13 @@ from core.packet_processor import PacketProcessor
 
 def test_arp_and_ndp_spoofing_share_same_claim_logic() -> None:
     processor = PacketProcessor(DeviceTracker())
-    processor._extract_and_validate_mac_ip = lambda _packet: ("192.168.1.25", "aa:bb:cc:dd:ee:01")
+    processor._extract_and_validate_mac_ip = lambda _packet: ("aa:bb:cc:dd:ee:01", "192.168.1.25")
 
     arp_first = Ether(src="aa:bb:cc:dd:ee:01", dst="ff:ff:ff:ff:ff:ff") / ARP()
     arp_second = Ether(src="aa:bb:cc:dd:ee:02", dst="ff:ff:ff:ff:ff:ff") / ARP()
 
     assert processor._detect_arp_spoofing(arp_first, ts=10.0) == []
-    processor._extract_and_validate_mac_ip = lambda _packet: ("192.168.1.25", "aa:bb:cc:dd:ee:02")
+    processor._extract_and_validate_mac_ip = lambda _packet: ("aa:bb:cc:dd:ee:02", "192.168.1.25")
     arp_alerts = processor._detect_arp_spoofing(arp_second, ts=20.0)
     assert arp_alerts[0]["alert_type"] == "ARP_SPOOFING"
     assert arp_alerts[0]["original_mac"] == "aa:bb:cc:dd:ee:01"
@@ -41,9 +41,9 @@ def test_arp_and_ndp_spoofing_share_same_claim_logic() -> None:
         / ICMPv6NDOptSrcLLAddr(lladdr="aa:bb:cc:dd:ee:12")
     )
 
-    processor._extract_and_validate_mac_ip = lambda _packet: ("fe80::1234", "aa:bb:cc:dd:ee:11")
+    processor._extract_and_validate_mac_ip = lambda _packet: ("aa:bb:cc:dd:ee:11", "fe80::1234")
     assert processor._detect_ndp_spoofing(ndp_first, ts=30.0) == []
-    processor._extract_and_validate_mac_ip = lambda _packet: ("fe80::1234", "aa:bb:cc:dd:ee:12")
+    processor._extract_and_validate_mac_ip = lambda _packet: ("aa:bb:cc:dd:ee:12", "fe80::1234")
     ndp_alerts = processor._detect_ndp_spoofing(ndp_second, ts=40.0)
     assert ndp_alerts[0]["alert_type"] == "NDP_SPOOFING"
     assert ndp_alerts[0]["original_mac"] == "aa:bb:cc:dd:ee:11"

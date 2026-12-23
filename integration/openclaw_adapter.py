@@ -21,7 +21,7 @@ from gui.runtime import (
 )
 from integration.openclaw_operator import OpenClawOperator
 from models.entities import RemediationRequest
-from utils.storage import JSONStorage
+from models.gui_models import SecuritySnapshotView
 
 
 OPENCLAW_ACTIONS: tuple[dict[str, object], ...] = (
@@ -79,17 +79,29 @@ class OpenClawAdapter:
 
     def get_status(self, *, job_limit: int = 12) -> dict[str, Any]:
         """Return the full OpenClaw-facing status contract."""
-        snapshot = self.backend_adapter.load_snapshot()
-        raw_payload = JSONStorage(self.backend_adapter.alerts_path).read()
-        payload = build_web_payload(snapshot, raw_payload if isinstance(raw_payload, dict) else {})
+        return self.get_status_with_snapshot(job_limit=job_limit)[0]
+
+    def get_status_with_snapshot(
+        self, *, job_limit: int = 12,
+    ) -> tuple[dict[str, Any], SecuritySnapshotView]:
+        """Supply the desktop table and status cards from the same refresh."""
+        job_limit = max(0, job_limit)
+        self.operator.run_hourly_cycle_if_due()
+        snapshot, raw_payload = self.backend_adapter.load_snapshot_data()
+        all_jobs = self.action_manager.list_jobs()
+        jobs = list_serialized_jobs(self.action_manager, limit=max(job_limit, 100), jobs=all_jobs)
+        payload = build_web_payload(snapshot, raw_payload)
         payload["status"] = "ok"
-        payload["jobs"] = list_serialized_jobs(self.action_manager, limit=job_limit)
-        payload["endpoints"] = build_endpoints(snapshot.devices, self.action_manager)
+        payload["jobs"] = jobs[:job_limit]
+        payload["endpoints"] = build_endpoints(snapshot.devices, self.action_manager, jobs=jobs)
         payload["agent"] = build_agent_summary(self.action_manager, endpoints=payload["endpoints"])
         payload["capabilities"] = self.get_capabilities()
         payload["actions"] = list(OPENCLAW_ACTIONS)
-        payload.update(self.operator.build_status(job_limit=job_limit, run_hourly_if_due=True))
-        return payload
+        payload.update(self.operator.build_status(
+            job_limit=job_limit, run_hourly_if_due=False,
+            snapshot_data=(snapshot, raw_payload), jobs=all_jobs,
+        ))
+        return payload, snapshot
 
     def get_capabilities(self) -> dict[str, Any]:
         """Describe which integration features this project exposes to OpenClaw."""

@@ -272,17 +272,20 @@ class XiaomiBE6500Driver(BaseActionDriver):
         except ValueError:
             return None
         name = record.get("name") or record.get("hostname", "")
-        wireless = record.get("is_wireless", record.get("wireless", record.get("type", 0) in {1, 2}))
+        wireless = record.get("is_wireless", record.get("wireless"))
+        if wireless is None and "type" in record:
+            wireless = record["type"] in (1, 2)
+        source_label = "router_dhcp_lease" if source == "dhcp_leases" else f"router_{source}"
         return {
             "mac_address": mac.lower(),
             "device_ip": ip,
             "device_name": name,
             "hostname": name,
             "device_type": record.get("model", ""),
-            "connection_type": "wifi" if wireless else "wired",
+            "connection_type": "" if wireless is None else ("wifi" if wireless else "wired"),
             "ssid": record.get("ssid", ""),
             "last_seen": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "source_list": ["router_client_list" if source == "client_list" else f"router_{source}"],
+            "source_list": [source_label],
         }
 
     def get_inventory_diagnostics(self) -> Dict[str, Any]:

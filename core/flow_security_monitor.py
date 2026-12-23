@@ -97,18 +97,18 @@ class RiskEngine:
         device_ip: str,
         services: list[str],
         cves: list[dict[str, object]],
-        flow_count: int,
-        risky_service_hits: int,
+        flow_count: int = 0,
+        risky_service_hits: int = 0,
     ) -> DeviceSecurityAssessment:
-        """Build one per-device security assessment."""
+        """Accept legacy traffic counters for compatibility. Only findings affect risk."""
         cvss_values = [float(item["cvss_score"]) for item in cves if isinstance(item.get("cvss_score"), (int, float))]
         cvss_max = max(cvss_values, default=0.0)
         high_or_critical = sum(1 for item in cves if str(item.get("severity", "")).upper() in {"HIGH", "CRITICAL"})
         if cvss_max >= 9.0 or high_or_critical >= 3:
             risk_level = "CRITICAL"
-        elif cvss_max >= 7.0 or high_or_critical >= 1 or risky_service_hits >= 5:
+        elif cvss_max >= 7.0 or high_or_critical >= 1:
             risk_level = "HIGH"
-        elif cvss_max >= 4.0 or flow_count >= 10:
+        elif cvss_max >= 4.0:
             risk_level = "MEDIUM"
         else:
             risk_level = "LOW"
@@ -120,8 +120,6 @@ class RiskEngine:
             reason_parts.append(f"max_cvss={cvss_max:.1f}")
         if high_or_critical:
             reason_parts.append(f"high_or_critical_cves={high_or_critical}")
-        if risky_service_hits:
-            reason_parts.append(f"repeated_high_risk_service_exposure={risky_service_hits}")
         if not reason_parts:
             reason_parts.append("no known vulnerable services detected")
 
@@ -177,7 +175,6 @@ class FlowSecurityMonitor:
         self.service_inference = ServiceInferenceEngine()
         self.risk_engine = RiskEngine()
         self.active_scanner = ActiveServiceIdentifier(logger=self.logger) if active_scan else None
-        self._device_flows: dict[str, list[dict[str, object]]] = defaultdict(list)
         self._device_services: dict[str, set[str]] = defaultdict(set)
         self._device_primary_ips: dict[str, str] = {}
         self._device_ip_aliases: dict[str, set[str]] = defaultdict(set)
@@ -188,12 +185,6 @@ class FlowSecurityMonitor:
         self._device_last_seen: dict[str, float] = {}
         self._device_open_ports: dict[str, set[int]] = defaultdict(set)
         self.threat_intel_alerts: list[dict[str, object]] = []
-        self._nvd_cache_storage = JSONStorage(alerts_path.with_name("nvd_cache.json"))
-        try:
-            cached_data = self._nvd_cache_storage.read()
-            self._service_cache = self._normalize_service_cache(cached_data) if isinstance(cached_data, dict) else {}
-        except FileNotFoundError:
-            self._service_cache: dict[str, list[dict[str, object]]] = {}
 
     def analyze_flow(self, flow_data: dict[str, object]) -> None:
         """Ingest one normalized flow record for later security assessment."""
@@ -229,7 +220,6 @@ class FlowSecurityMonitor:
         if device_mac:
             normalized_flow["device_mac"] = device_mac
         services = self.service_inference.infer_services(flow_data)
-        self._device_flows[device_key].append(normalized_flow)
         self._device_services[device_key].update(services)
         self._update_device_context(device_key, device_ip, device_mac, normalized_flow)
         self.logger.debug("Analyzed flow for %s with services=%s", device_ip, services)
@@ -238,8 +228,7 @@ class FlowSecurityMonitor:
         """Generate and persist a structured network security assessment."""
         assessments: list[DeviceSecurityAssessment] = []
         report_devices: list[dict[str, object]] = []
-        for device_key, flows in self._device_flows.items():
-            device_ip = self._device_primary_ips.get(device_key, "Unknown")
+        for device_key, device_ip in self._device_primary_ips.items():
             inferred_services = self._device_services.get(device_key, set())
             open_ports = self._device_open_ports.get(device_key, set())
 
@@ -252,18 +241,16 @@ class FlowSecurityMonitor:
                         service_versions[service_name] = version
                         self.logger.info("Actively identified %s on %s:%d as %s", service_name, device_ip, port, version)
 
-            cve_lookup_terms = set(inferred_services)
-            cve_lookup_terms.update(service_versions.values())
-
-            cves = self._lookup_cves_for_services(list(cve_lookup_terms))
-            risky_service_hits = sum(1 for flow in flows if self.service_inference.infer_services(flow))
-
+            # A remote service observed in traffic is not a local exposure.
+            local_services = {
+                self.service_inference.PORT_SERVICE_MAP[port]
+                for port in open_ports if port in self.service_inference.PORT_SERVICE_MAP
+            }
+            terms = local_services.union(service_versions.values())
             assessment = self.risk_engine.assess_device(
                 device_ip=device_ip,
-                services=sorted(inferred_services),
-                cves=cves,
-                flow_count=len(flows),
-                risky_service_hits=risky_service_hits,
+                services=sorted(inferred_services | local_services),
+                cves=self._lookup_cves_for_services(sorted(terms)),
             )
             assessment.service_versions = service_versions
             assessments.append(assessment)
@@ -294,7 +281,6 @@ class FlowSecurityMonitor:
             "generated_at": self._iso_timestamp(time.time()),
         }
         self.storage.write(report)
-        self._nvd_cache_storage.write(self._service_cache)
         return report
 
     def _update_device_context(
@@ -334,55 +320,31 @@ class FlowSecurityMonitor:
         if isinstance(timestamp, (int, float)):
             self._device_last_seen[device_key] = max(float(timestamp), self._device_last_seen.get(device_key, 0.0))
 
-        for field_name in ("open_port", "observed_port", "src_port", "dst_port"):
-            port_value = flow_data.get(field_name)
-            if isinstance(port_value, int):
-                self._device_open_ports[device_key].add(port_value)
-
-        raw_open_ports = flow_data.get("open_ports")
-        if isinstance(raw_open_ports, list):
-            for port_value in raw_open_ports:
-                if isinstance(port_value, int):
-                    self._device_open_ports[device_key].add(port_value)
+        ports = flow_data.get("open_ports")
+        explicit = [flow_data.get("open_port")]
+        if isinstance(ports, list):
+            explicit.extend(ports)
+        self._device_open_ports[device_key].update(
+            port for port in explicit if type(port) is int and 1 <= port <= 65535
+        )
 
     def _lookup_cves_for_services(self, services: list[str]) -> list[dict[str, object]]:
-        """Resolve and cache CVEs for all provided software or service names."""
-        cves: list[dict[str, object]] = []
+        """The client owns cache expiry. Count each record only once per device."""
+        records = {}
         for service in services:
-            cache_key = service.lower()
-            if cache_key not in self._service_cache:
-                try:
-                    self.logger.info("Performing NVD lookup for: %s", cache_key)
-                    records = self.nvd_client.lookup(cache_key)
-                except Exception as exc:  # pragma: no cover - defensive runtime protection
-                    self.logger.warning("NVD lookup failed for %s: %s", service, exc)
-                    records = []
-                self._service_cache[cache_key] = [
-                    {
-                        "cve_id": record.cve_id,
-                        "cvss_score": record.cvss_score,
-                        "severity": record.severity,
-                        "description": record.description,
-                    }
-                    for record in records
-                ]
-            cves.extend(self._service_cache[cache_key])
-        return cves
-
-    @staticmethod
-    def _normalize_service_cache(cached_data: dict[str, object]) -> dict[str, list[dict[str, object]]]:
-        """Normalize old and new cache layouts into one consistent structure."""
-        normalized: dict[str, list[dict[str, object]]] = {}
-        for service, payload in cached_data.items():
-            if isinstance(payload, list):
-                normalized[service] = [item for item in payload if isinstance(item, dict)]
+            try:
+                matches = self.nvd_client.lookup(service)
+            except Exception as exc:
+                self.logger.warning("NVD lookup failed for %s: %s", service, exc)
                 continue
-            if not isinstance(payload, dict):
-                continue
-            records = payload.get("records", [])
-            if isinstance(records, list):
-                normalized[service] = [item for item in records if isinstance(item, dict)]
-        return normalized
+            for record in matches:
+                records[record.cve_id] = {
+                    "cve_id": record.cve_id,
+                    "cvss_score": record.cvss_score,
+                    "severity": record.severity,
+                    "description": record.description,
+                }
+        return list(records.values())
 
     def _resolve_device_context(
         self,

@@ -136,7 +136,12 @@ class AgentExecutor:
             return AgentExecutionResult(success=False, error_message=reason or "Job is disabled by policy.")
 
         handler = getattr(self, definition.handler_name)
-        result = handler(request.parameters)
+        try:
+            result = handler(request.parameters)
+        except Exception as exc:
+            result = AgentExecutionResult(
+                success=False, error_message=f"Agent job failed ({type(exc).__name__})."
+            )
         if not result.success:
             self.failure_count += 1
         return result

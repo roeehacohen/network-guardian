@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 import logging
 import os
@@ -18,16 +19,7 @@ from core.device_tracker import DeviceProfile
 from core.drivers.base import BaseActionDriver
 from core.drivers.endpoint_action_driver import EndpointActionDriver
 from core.drivers.factory import RouterDriverFactory
-from core.job_store import (
-    APPROVAL_APPROVED,
-    APPROVAL_NOT_REQUIRED,
-    APPROVAL_PENDING,
-    EndpointJobStore,
-    JOB_STATUS_COMPLETED,
-    JOB_STATUS_FAILED,
-    JOB_STATUS_PENDING,
-    JOB_STATUS_RUNNING,
-)
+from core.job_store import EndpointJobStore, JOB_STATUS_COMPLETED
 from models.entities import EndpointJob, EndpointJobResult, RemediationRequest
 from utils.storage import JSONStorage
 
@@ -186,7 +178,7 @@ class ActionManager:
             for index, item in enumerate(mesh_nodes, start=1):
                 if not isinstance(item, dict):
                     continue
-                merged_node = dict(primary_router)
+                merged_node = {k: v for k, v in primary_router.items() if k not in {"node_id", "node_name"}}
                 merged_node.update({key: value for key, value in item.items() if key != "password"})
                 resolved_node = self._resolve_router_settings(merged_node)
                 resolved_node.setdefault("node_id", f"router-mesh-{index}")
@@ -226,7 +218,7 @@ class ActionManager:
 
         current_time = time.time()
         if self._router_client_cache and current_time - self._router_client_cache[0] < max_age_seconds:
-            return [dict(item) for item in self._router_client_cache[1]]
+            return deepcopy(self._router_client_cache[1])
 
         normalized_clients: Dict[str, Dict[str, Any]] = {}
         diagnostics = {
@@ -299,14 +291,14 @@ class ActionManager:
 
         aggregated_clients = list(normalized_clients.values())
         self._router_client_cache = (current_time, aggregated_clients, diagnostics)
-        return [dict(item) for item in aggregated_clients]
+        return deepcopy(aggregated_clients)
 
     def describe_router_inventory(self, *, max_age_seconds: float = 15.0) -> Dict[str, Any]:
         """Return router inventory plus non-sensitive probing diagnostics."""
         clients = self.list_router_clients(max_age_seconds=max_age_seconds)
         diagnostics: Dict[str, Any] = {}
         if self._router_client_cache:
-            diagnostics = dict(self._router_client_cache[2])
+            diagnostics = deepcopy(self._router_client_cache[2])
         return {
             "available": bool(clients),
             "client_count": len(clients),
@@ -517,11 +509,7 @@ class ActionManager:
 
     def approve_job(self, job_id: str, approved_by: str) -> Optional[EndpointJob]:
         """Mark a pending job as approved by an operator."""
-        return self.job_store.update_job(
-            job_id,
-            approval_status=APPROVAL_APPROVED,
-            approved_by=approved_by,
-        )
+        return self.job_store.approve(job_id, approved_by)
 
     def list_jobs(self) -> List[EndpointJob]:
         """Return all persisted endpoint jobs."""
@@ -534,6 +522,9 @@ class ActionManager:
     def get_job_result(self, job_id: str) -> Optional[EndpointJobResult]:
         """Return one job result by ID."""
         return self.job_store.get_result(job_id)
+
+    def get_job_results(self, job_ids: list[str]) -> dict[str, EndpointJobResult]:
+        return self.job_store.get_results(job_ids)
 
     def resolve_endpoint_agent_target(self, profile: DeviceProfile) -> Optional[str]:
         """Return the configured or inferred agent target for one device."""
@@ -563,7 +554,7 @@ class ActionManager:
         cached_probe = self._agent_probe_cache.get(target)
         current_time = time.time()
         if cached_probe and current_time - cached_probe[0] < 15.0:
-            return dict(cached_probe[1])
+            return deepcopy(cached_probe[1])
 
         probe_result = self.endpoint_driver.probe_agent(base_url=target)
         if not isinstance(probe_result, dict):
@@ -578,7 +569,7 @@ class ActionManager:
             "fixed" if self.endpoint_driver.config.get("base_url") else "per_device",
         )
         probe_result.setdefault("target", target)
-        self._agent_probe_cache[target] = (current_time, dict(probe_result))
+        self._agent_probe_cache[target] = (current_time, deepcopy(probe_result))
         return probe_result
 
     def execute_job(self, job_id: str) -> bool:
@@ -588,40 +579,32 @@ class ActionManager:
             self.logger.warning("Cannot execute endpoint job %s: job not found.", job_id)
             return False
 
-        if job.approval_status == APPROVAL_PENDING:
-            self.logger.info("Endpoint job %s is waiting for approval.", job_id)
-            self.job_store.update_job(job_id, status=JOB_STATUS_PENDING)
-            return False
-        if job.approval_status not in {APPROVAL_APPROVED, APPROVAL_NOT_REQUIRED}:
-            self.logger.warning(
-                "Endpoint job %s cannot execute with approval status %s.",
-                job_id,
-                job.approval_status,
-            )
-            self.job_store.update_job(
-                job_id,
-                status=JOB_STATUS_FAILED,
-                error_message=f"Job cannot execute with approval status {job.approval_status}.",
-            )
-            return False
+        if not self.job_store.claim(job_id):
+            current = self.job_store.get_job(job_id)
+            return bool(current and current.status == JOB_STATUS_COMPLETED)
 
-        # Only require endpoint_driver for endpoint-specific jobs
-        if job.job_type in {"scan_endpoint", "remediate_threat"}:
-            if not self.endpoint_driver:
-                self.logger.warning("Cannot execute endpoint job %s: No endpoint driver is active.", job_id)
-                self.job_store.update_job(job_id, status=JOB_STATUS_FAILED, error_message="No endpoint driver is active.")
-                self.job_store.record_result(
-                    job_id=job_id,
-                    device_uid=job.device_uid,
-                    success=False,
-                    error_message="No endpoint driver is active.",
-                )
-                return False
+        output: dict[str, Any] = {}
+        try:
+            if self.endpoint_driver is None:
+                error = "No endpoint driver is active."
+            elif job.job_type == "scan_endpoint":
+                findings = self.endpoint_driver.trigger_scan(self._build_profile_from_job(job))
+                error = self._driver_error_message()
+                output = {"finding_count": len(findings), "findings": findings}
+            else:
+                info = self._build_threat_info_from_job(job)
+                success = self.endpoint_driver.remediate_threat(info)
+                error = None if success else self._driver_error_message() or "Endpoint driver reported remediation failure."
+                output = {"threat_info": info}
+        except Exception as exc:
+            self.logger.exception("Endpoint job %s failed", job_id)
+            error = f"Endpoint driver failed ({type(exc).__name__})"
 
-        self.job_store.update_job(job_id, status=JOB_STATUS_RUNNING, error_message=None)
-        if job.job_type == "scan_endpoint":
-            return self._execute_scan_job(job)
-        return self._execute_remediation_job(job)
+        self.job_store.record_result(
+            job_id=job_id, device_uid=job.device_uid, success=error is None,
+            output=output, error_message=error,
+        )
+        return error is None
 
     def trigger_scan(self, profile: DeviceProfile) -> List[Dict[str, Any]]:
         job = self.submit_endpoint_scan(profile)
@@ -646,43 +629,6 @@ class ActionManager:
         job = self.submit_remediation_request(request)
         self.logger.info("Created remediation job %s and left it pending approval.", job.job_id)
         return False
-
-    def _execute_scan_job(self, job: EndpointJob) -> bool:
-        profile = self._build_profile_from_job(job)
-        findings = self.endpoint_driver.trigger_scan(profile)
-        driver_error = self._driver_error_message()
-        success = driver_error is None
-        self.job_store.record_result(
-            job_id=job.job_id,
-            device_uid=job.device_uid,
-            success=success,
-            output={"finding_count": len(findings), "findings": findings},
-            error_message=driver_error,
-        )
-        self.job_store.update_job(
-            job.job_id,
-            status=JOB_STATUS_COMPLETED if success else JOB_STATUS_FAILED,
-            error_message=driver_error,
-        )
-        return success
-
-    def _execute_remediation_job(self, job: EndpointJob) -> bool:
-        threat_info = self._build_threat_info_from_job(job)
-        success = self.endpoint_driver.remediate_threat(threat_info)
-        driver_error = self._driver_error_message()
-        self.job_store.record_result(
-            job_id=job.job_id,
-            device_uid=job.device_uid,
-            success=success,
-            output={"threat_info": threat_info},
-            error_message=None if success else driver_error or "Endpoint driver reported remediation failure.",
-        )
-        self.job_store.update_job(
-            job.job_id,
-            status=JOB_STATUS_COMPLETED if success else JOB_STATUS_FAILED,
-            error_message=None if success else driver_error or "Endpoint driver reported remediation failure.",
-        )
-        return success
 
     @staticmethod
     def _build_profile_from_job(job: EndpointJob) -> DeviceProfile:

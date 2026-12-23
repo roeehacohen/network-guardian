@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import logging
 import os
 import re
 import shutil
@@ -483,9 +482,7 @@ def _reverse_lookup_hostname(ip_text: str) -> str | None:
     if normalized_hostname:
         candidates.append(normalized_hostname)
     candidates.extend(
-        alias
-        for alias in aliases
-        if _normalize_hostname(alias) is not None
+        normalized for alias in aliases if (normalized := _normalize_hostname(alias)) is not None
     )
     return next(
         (candidate for candidate in candidates if candidate.lower() != normalized_ip.lower()),

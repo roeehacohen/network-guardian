@@ -37,12 +37,8 @@ class EndpointScanner:
             A list of findings (alerts) if any IoCs are detected.
         """
         self.logger.info("Starting endpoint scan...")
-        findings = []
-        try:
-            findings.extend(self._scan_processes())
-            findings.extend(self._scan_network_connections())
-        except Exception as e:
-            self.logger.error("An error occurred during endpoint scan: %s", e)
+        findings = self._scan_processes()
+        findings.extend(self._scan_network_connections())
 
         if findings:
             self.logger.warning("Endpoint scan completed with %d findings.", len(findings))
@@ -87,23 +83,20 @@ class EndpointScanner:
         net_findings = []
         self.logger.debug("Scanning active network connections...")
 
-        try:
-            connections = psutil.net_connections(kind="inet")
-            for conn in connections:
-                if conn.status == "ESTABLISHED" and conn.raddr:
-                    remote_ip = conn.raddr.ip
-                    if self.threat_intel.is_malicious_ip(remote_ip):
-                        finding = {
-                            "type": "MALICIOUS_CONNECTION_DETECTED",
-                            "pid": conn.pid,
-                            "local_address": f"{conn.laddr.ip}:{conn.laddr.port}",
-                            "remote_address": f"{remote_ip}:{conn.raddr.port}",
-                            "reason": "Established connection to a known malicious IP.",
-                        }
-                        net_findings.append(finding)
-                        self.logger.critical("Malicious connection found: %s", finding)
-        except Exception as e:
-            self.logger.error("Could not scan network connections: %s", e)
+        connections = psutil.net_connections(kind="inet")
+        for conn in connections:
+            if conn.status == "ESTABLISHED" and conn.raddr:
+                remote_ip = conn.raddr.ip
+                if self.threat_intel.is_malicious_ip(remote_ip):
+                    finding = {
+                        "type": "MALICIOUS_CONNECTION_DETECTED",
+                        "pid": conn.pid,
+                        "local_address": f"{conn.laddr.ip}:{conn.laddr.port}",
+                        "remote_address": f"{remote_ip}:{conn.raddr.port}",
+                        "reason": "Established connection to a known malicious IP.",
+                    }
+                    net_findings.append(finding)
+                    self.logger.critical("Malicious connection found: %s", finding)
 
         return net_findings
 

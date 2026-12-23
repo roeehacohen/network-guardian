@@ -65,7 +65,7 @@ class MonitoringConfig:
             internal_networks=tuple(raw.get("internal_networks", cls.internal_networks)),
             trusted_domains=tuple(raw.get("trusted_domains", ())),
             trusted_ips=tuple(raw.get("trusted_ips", ())),
-            packet_store_enabled=bool(raw.get("packet_store_enabled", False)),
+            packet_store_enabled=raw.get("packet_store_enabled") is True,
             nvd=_load_nvd_config(raw.get("nvd", {})),
             detection=_load_detection_config(raw.get("detection", {})),
             storage=_load_storage_config(raw.get("storage", {})),

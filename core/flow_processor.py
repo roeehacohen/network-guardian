@@ -38,7 +38,6 @@ class FlowProcessor:
         self.nvd_client = nvd_client
         self.threat_intel_client = threat_intel_client
         self.active_scanner = active_scanner
-        self._cve_cache: Dict[str, List[Dict]] = {}
 
     def process_flow(self, flow: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
@@ -69,12 +68,6 @@ class FlowProcessor:
                         })
             except ValueError:
                 pass  # Ignore invalid IP addresses
-
-        # Update profile with port and service info
-        if "dst_port" in flow:
-            port = flow["dst_port"]
-            if port not in profile.open_ports:
-                profile.open_ports[port] = {"service": None, "version": None}
 
         return alerts
 
@@ -133,16 +126,15 @@ class FlowProcessor:
                 port_info["last_enriched_at"] = time.time()
 
     def _lookup_cves(self, lookup_terms: List[str]) -> List[Dict[str, Any]]:
-        """Lookup and cache CVEs for one or more service or version terms."""
+        """Look up CVEs for one or more service or version terms."""
         aggregated: list[Dict[str, Any]] = []
         seen_cves: set[str] = set()
         for term in lookup_terms:
             cache_key = term.lower().strip()
             if not cache_key:
                 continue
-            if cache_key not in self._cve_cache:
-                self._cve_cache[cache_key] = [asdict(record) for record in self.nvd_client.lookup(cache_key)]
-            for record in self._cve_cache[cache_key]:
+            for match in self.nvd_client.lookup(cache_key):
+                record = asdict(match)
                 cve_id = record.get("cve_id")
                 if not isinstance(cve_id, str) or cve_id in seen_cves:
                     continue

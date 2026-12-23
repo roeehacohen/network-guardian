@@ -74,7 +74,7 @@ def test_operator_deduplicates_new_device_events(tmp_path: Path) -> None:
     second_status = operator.build_status(run_hourly_if_due=False)
     new_device_events = [event for event in second_status["events"] if event["event_type"] == EVENT_NEW_DEVICE]
     assert len(new_device_events) == 1
-    assert new_device_events[0]["device_uid"] == "device:192.168.1.25"
+    assert new_device_events[0]["device_uid"] == "device:2"
 
     third_status = operator.build_status(run_hourly_if_due=False)
     assert [event for event in third_status["events"] if event["event_type"] == EVENT_NEW_DEVICE] == []
@@ -182,7 +182,7 @@ def test_operator_separates_canonical_inventory_from_behavior_evidence(tmp_path:
     status = operator.build_status(run_hourly_if_due=False)
 
     assert len(status["inventory"]["devices"]) == 1
-    assert status["inventory"]["devices"][0]["device_uid"] == "device:192.168.1.10"
+    assert status["inventory"]["devices"][0]["device_uid"] == "device:1"
     assert "alerts" in status["behavior_evidence"]
     assert status["behavior_evidence"]["threat_intelligence_hits"][0]["attack_id"] == "THREAT_INTEL_HIT"
     assert status["recommendations"][0]["action"] == "submit_scan"
@@ -194,7 +194,7 @@ def _device_payload(device_uid: str, ip_address: str, name: str) -> dict[str, ob
         "device_ip": ip_address,
         "hostname": name,
         "device_name": name,
-        "mac_address": "aa:bb:cc:dd:ee:ff",
+        "mac_address": f"aa:bb:cc:dd:ee:{int(ip_address.split('.')[-1]):02x}",
         "manufacturer": "Apple",
         "device_type": "Laptop",
         "services_detected": ["https"],

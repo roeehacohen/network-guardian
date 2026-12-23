@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import time
 import signal
-import sys
 
 from main import build_monitor
 from utils.config import MonitoringConfig
@@ -64,6 +63,7 @@ def main() -> None:
                     time.sleep(1)
     except Exception as exc:
         logger.error("backend_failed", error=str(exc))
+        raise SystemExit(1) from exc
     finally:
         logger.info("shutdown_complete")
 
