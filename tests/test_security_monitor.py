@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from pathlib import Path
 
 from scapy.all import ARP, Ether
@@ -26,119 +28,113 @@ class FakeNVDClient:
 
 
 class SecurityMonitorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.alerts_path = Path(directory.name) / "alerts.json"
+        intel = patch("core.flow_security_monitor.ThreatIntelClient")
+        self.addCleanup(intel.stop)
+        intel.start().return_value.is_malicious.return_value = False
+
     def test_legacy_security_monitor_wraps_flow_monitor(self) -> None:
         monitor = SecurityMonitor(
             nvd_client=FakeNVDClient({}),
-            alerts_path=Path(__file__).resolve().parent / "tmp-network-alerts.json",
+            alerts_path=self.alerts_path,
             active_scan=False,
         )
-        try:
-            self.assertIsInstance(monitor, FlowSecurityMonitor)
-        finally:
-            (Path(__file__).resolve().parent / "tmp-network-alerts.json").unlink(missing_ok=True)
-            (Path(__file__).resolve().parent / "nvd_cache.json").unlink(missing_ok=True)
+        self.assertIsInstance(monitor, FlowSecurityMonitor)
 
     def test_vulnerability_assessment_report_generation(self) -> None:
-        temp_alerts = Path(__file__).resolve().parent / "tmp-network-alerts.json"
-        try:
-            monitor = SecurityMonitor(
-                nvd_client=FakeNVDClient(
-                    {
-                        "https": [
-                            CVERecord(
-                                cve_id="CVE-2025-9999",
-                                severity="HIGH",
-                                cvss_score=8.8,
-                                description="Test HTTPS CVE",
-                            )
-                        ]
-                    }
-                ),
-                alerts_path=temp_alerts,
-            )
-            monitor.analyze_flow(
+        temp_alerts = self.alerts_path
+        monitor = SecurityMonitor(
+            nvd_client=FakeNVDClient(
                 {
-                    "src_ip": "192.168.1.70",
-                    "dst_ip": "8.8.8.8",
-                    "src_port": 50000,
-                    "dst_port": 443,
-                    "protocol": "TCP",
-                    "dns_query": "api.example.com",
+                    "https": [
+                        CVERecord(
+                            cve_id="CVE-2025-9999",
+                            severity="HIGH",
+                            cvss_score=8.8,
+                            description="Test HTTPS CVE",
+                        )
+                    ]
                 }
-            )
-            report = monitor.generate_report()
+            ),
+            alerts_path=temp_alerts,
+            active_scan=False,
+        )
+        monitor.analyze_flow(
+            {
+                "src_ip": "192.168.1.70",
+                "dst_ip": "8.8.8.8",
+                "open_ports": [443],
+                "src_port": 50000,
+                "dst_port": 443,
+                "protocol": "TCP",
+                "dns_query": "api.example.com",
+            }
+        )
+        report = monitor.generate_report()
 
-            self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
-            self.assertIn("https", report["devices"][0]["services_detected"])
-            self.assertEqual(report["devices"][0]["risk_level"], "HIGH")
-            self.assertEqual(report["network_summary"]["overall_network_risk"], "HIGH")
-            self.assertTrue(temp_alerts.exists())
-        finally:
-            temp_alerts.unlink(missing_ok=True)
-            (Path(__file__).resolve().parent / "nvd_cache.json").unlink(missing_ok=True)
+        self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
+        self.assertIn("https", report["devices"][0]["services_detected"])
+        self.assertEqual(report["devices"][0]["risk_level"], "HIGH")
+        self.assertEqual(report["network_summary"]["overall_network_risk"], "HIGH")
+        self.assertTrue(temp_alerts.exists())
 
     def test_inbound_external_flow_is_attributed_to_local_device(self) -> None:
-        temp_alerts = Path(__file__).resolve().parent / "tmp-network-alerts.json"
-        try:
-            monitor = SecurityMonitor(
-                nvd_client=FakeNVDClient({}),
-                alerts_path=temp_alerts,
-                active_scan=False,
-            )
-            monitor.analyze_flow(
-                {
-                    "src_ip": "149.154.166.110",
-                    "dst_ip": "192.168.1.70",
-                    "src_port": 443,
-                    "dst_port": 52344,
-                    "src_mac": "02:00:00:01:00:08",
-                    "dst_mac": "aa:bb:cc:dd:ee:01",
-                    "timestamp": 10.0,
-                }
-            )
+        temp_alerts = self.alerts_path
+        monitor = SecurityMonitor(
+            nvd_client=FakeNVDClient({}),
+            alerts_path=temp_alerts,
+            active_scan=False,
+        )
+        monitor.analyze_flow(
+            {
+                "src_ip": "149.154.166.110",
+                "dst_ip": "192.168.1.70",
+                "src_port": 443,
+                "dst_port": 52344,
+                "src_mac": "02:00:00:01:00:08",
+                "dst_mac": "aa:bb:cc:dd:ee:01",
+                "timestamp": 10.0,
+            }
+        )
 
-            report = monitor.generate_report()
+        report = monitor.generate_report()
 
-            self.assertEqual(len(report["devices"]), 1)
-            self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
-            self.assertEqual(report["devices"][0]["mac_address"], "aa:bb:cc:dd:ee:01")
-        finally:
-            temp_alerts.unlink(missing_ok=True)
-            (Path(__file__).resolve().parent / "nvd_cache.json").unlink(missing_ok=True)
+        self.assertEqual(len(report["devices"]), 1)
+        self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
+        self.assertEqual(report["devices"][0]["mac_address"], "aa:bb:cc:dd:ee:01")
 
     def test_same_mac_is_merged_across_ipv4_and_ipv6_observations(self) -> None:
-        temp_alerts = Path(__file__).resolve().parent / "tmp-network-alerts.json"
-        try:
-            monitor = SecurityMonitor(
-                nvd_client=FakeNVDClient({}),
-                alerts_path=temp_alerts,
-                active_scan=False,
-            )
-            monitor.analyze_flow(
-                {
-                    "device_ip": "192.168.1.70",
-                    "mac_address": "aa:bb:cc:dd:ee:01",
-                    "timestamp": 10.0,
-                }
-            )
-            monitor.analyze_flow(
-                {
-                    "src_ip": "fe80::1234",
-                    "dst_ip": "2001:4860:4860::8888",
-                    "src_mac": "aa:bb:cc:dd:ee:01",
-                    "dst_mac": "02:00:00:01:00:08",
-                    "timestamp": 20.0,
-                }
-            )
+        temp_alerts = self.alerts_path
+        monitor = SecurityMonitor(
+            nvd_client=FakeNVDClient({}),
+            alerts_path=temp_alerts,
+            active_scan=False,
+        )
+        monitor.analyze_flow(
+            {
+                "device_ip": "192.168.1.70",
+                "mac_address": "aa:bb:cc:dd:ee:01",
+                "timestamp": 10.0,
+            }
+        )
+        monitor.analyze_flow(
+            {
+                "src_ip": "fe80::1234",
+                "dst_ip": "2001:4860:4860::8888",
+                "src_mac": "aa:bb:cc:dd:ee:01",
+                "dst_mac": "02:00:00:01:00:08",
+                "timestamp": 20.0,
+            }
+        )
 
-            report = monitor.generate_report()
+        report = monitor.generate_report()
 
-            self.assertEqual(len(report["devices"]), 1)
-            self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
-            self.assertCountEqual(report["devices"][0]["ip_addresses"], ["192.168.1.70", "fe80::1234"])
-        finally:
-            temp_alerts.unlink(missing_ok=True)
-            (Path(__file__).resolve().parent / "nvd_cache.json").unlink(missing_ok=True)
+        self.assertEqual(len(report["devices"]), 1)
+        self.assertEqual(report["devices"][0]["device_ip"], "192.168.1.70")
+        self.assertCountEqual(report["devices"][0]["ip_addresses"], ["192.168.1.70", "fe80::1234"])
 
     def test_arp_identity_churn_detection(self) -> None:
         manager = NetworkSecurityManager()

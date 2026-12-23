@@ -43,3 +43,6 @@ agent_quarantine/
 integrations/threat_intel_manager_cache.json
 .coverage
 htmlcov/
+
+*.json.lock
+coverage.json

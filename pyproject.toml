@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "LicenseRef-Proprietary"
 dependencies = [
+    "filelock>=3.13,<4",
     "scapy>=2.5,<3",
     "geoip2>=4.8,<5",
     "requests>=2.31,<3",
@@ -29,7 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = ["PySide6>=6.7,<7"]
-dev = ["pytest>=8,<10", "build>=1,<2", "ruff>=0.11,<1"]
+dev = ["coverage>=7,<8", "pytest>=8,<10", "build>=1,<2", "ruff>=0.11,<1"]
 
 [project.scripts]
 network-guardian = "main:main"
@@ -54,3 +55,17 @@ pythonpath = ["."]
 
 [tool.ruff.lint]
 select = ["E9", "F63", "F7", "F82"]
+
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "tests/*", "build/*", "dist/*", ".venv*/*",
+    # Virtual sources loaded by PySide6, absent from the filesystem.
+    "pyscript", "shibokensupport/*", "signature_bootstrap.py",
+]
+
+[tool.coverage.report]
+exclude_lines = []
+precision = 2
+fail_under = 95
+show_missing = true

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Iterator, Optional, Callable
+from typing import Iterable, Iterator, Optional
 import time
 import queue
 import threading
@@ -49,27 +49,28 @@ class PacketSniffer(AbstractPacketSource):
                 except queue.Full:
                     pass # Drop metadata if queue is full
 
-        # Run sniff in a separate thread to allow streaming
-        sniff_thread = threading.Thread(
-            target=sniff,
-            kwargs={
-                "store": False,
-                "filter": self.packet_filter,
-                "prn": packet_callback,
-                "stop_filter": lambda _: self._stop_event.is_set()
-            },
-            daemon=True
-        )
-        sniff_thread.start()
+        errors: list[Exception] = []
 
+        def capture() -> None:
+            try:
+                sniff(store=False, filter=self.packet_filter, timeout=self.sniff_timeout,
+                      prn=packet_callback, stop_filter=lambda _: self._stop_event.is_set())
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=capture, daemon=True)
+        worker.start()
         try:
-            while not self._stop_event.is_set():
+            while not self._stop_event.is_set() and (worker.is_alive() or not self._queue.empty()):
                 try:
-                    yield self._queue.get(timeout=1.0)
+                    yield self._queue.get(timeout=0.1)
                 except queue.Empty:
                     continue
+            if errors:
+                raise errors[0]
         finally:
             self.stop()
+            worker.join(timeout=0.2)
 
     def stop(self):
         """Stop the streaming sniffer."""

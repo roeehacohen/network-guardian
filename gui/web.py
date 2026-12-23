@@ -198,15 +198,9 @@ class WebAutoScanController:
         if isinstance(enabled, bool):
             self.enabled = enabled
 
-        raw_interval_minutes = payload.get("interval_minutes")
-        if isinstance(raw_interval_minutes, int):
-            interval_minutes = raw_interval_minutes
-        elif isinstance(raw_interval_minutes, str) and raw_interval_minutes.isdigit():
-            interval_minutes = int(raw_interval_minutes)
-        else:
-            interval_minutes = None
+        interval_minutes = self.parse_interval(payload.get("interval_minutes"))
         if interval_minutes is not None:
-            self.interval_seconds = self._validate_interval_minutes(interval_minutes) * 60
+            self.interval_seconds = interval_minutes * 60
 
     def _persist_settings_locked(self) -> None:
         """Persist the current automatic-scan settings."""
@@ -236,7 +230,14 @@ class WebAutoScanController:
         return f"{seconds}s"
 
     @staticmethod
-    def _validate_interval_minutes(value: int) -> int:
+    def parse_interval(value: object) -> int | None:
+        if isinstance(value, str) and value.isdecimal():
+            try:
+                value = int(value)
+            except ValueError:
+                return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
         return max(MIN_AUTO_SCAN_INTERVAL_MINUTES, min(value, MAX_AUTO_SCAN_INTERVAL_MINUTES))
 
 
@@ -278,12 +279,12 @@ def create_app(
     @app.route("/api/dashboard")
     def dashboard_data() -> Any:
         """Return a normalized dashboard payload for the web UI."""
-        snapshot = adapter.load_snapshot()
-        raw_payload = JSONStorage(adapter.alerts_path).read()
+        snapshot, raw_payload = adapter.load_snapshot_data()
         payload = build_web_payload(snapshot, raw_payload if isinstance(raw_payload, dict) else {})
         router_inventory = manager.describe_router_inventory()
-        payload["jobs"] = list_serialized_jobs(manager, limit=12)
-        payload["endpoints"] = build_endpoints(snapshot.devices, manager)
+        jobs = list_serialized_jobs(manager, limit=100)
+        payload["jobs"] = jobs[:12]
+        payload["endpoints"] = build_endpoints(snapshot.devices, manager, jobs=jobs)
         payload["agent"] = build_agent_summary(manager, endpoints=payload["endpoints"])
         payload["router_inventory"] = {
             "available": bool(router_inventory.get("available")),
@@ -344,11 +345,9 @@ def create_app(
         if enabled is not None and not isinstance(enabled, bool):
             return jsonify({"success": False, "error_message": "enabled must be a boolean"}), 400
         if interval_minutes is not None:
-            if isinstance(interval_minutes, str) and interval_minutes.isdigit():
-                interval_minutes = int(interval_minutes)
-            if not isinstance(interval_minutes, int):
+            interval_minutes = WebAutoScanController.parse_interval(interval_minutes)
+            if interval_minutes is None:
                 return jsonify({"success": False, "error_message": "interval_minutes must be an integer"}), 400
-            interval_minutes = WebAutoScanController._validate_interval_minutes(interval_minutes)
 
         state = scan_controller.update_settings(
             enabled=enabled if isinstance(enabled, bool) else None,
@@ -461,6 +460,8 @@ def resolve_web_server_binding(
             preferred_port = int(configured_port)
         except ValueError as exc:
             raise SystemExit(f"Invalid {WEB_PORT_ENV} value: {configured_port}") from exc
+        if not 0 <= preferred_port <= 65535:
+            raise SystemExit(f"Invalid {WEB_PORT_ENV} value: {configured_port}")
         if _is_port_available(host, preferred_port):
             return host, preferred_port
         raise SystemExit(
@@ -490,7 +491,7 @@ def resolve_web_server_binding(
 
 def _find_available_port(host: str, *, start_port: int, attempts: int) -> int | None:
     """Find the next available TCP port for the dashboard."""
-    for port in range(start_port, start_port + attempts):
+    for port in range(start_port, min(65536, start_port + attempts)):
         if _is_port_available(host, port):
             return port
     return None

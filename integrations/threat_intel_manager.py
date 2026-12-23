@@ -103,6 +103,8 @@ class ThreatIntelManager:
         self.logger.info("Updating %d threat-intelligence feeds.", len(self.feeds))
         new_iocs: dict[str, set[str]] = {"ip": set(), "domain": set(), "file_hash": set()}
         session = self.session or requests.Session()
+        refreshed = False
+        failed = False
 
         for feed in self.feeds:
             if not feed.enabled:
@@ -118,10 +120,21 @@ class ThreatIntelManager:
                 response.raise_for_status()
                 indicators = self._parse_feed(feed=feed, content=response.text)
                 new_iocs[feed.indicator_type].update(indicators)
+                refreshed = True
                 self.logger.info("Added %d %s indicators from %s", len(indicators), feed.indicator_type, feed.name)
             except Exception as exc:
+                failed = True
                 self.logger.error("Failed to refresh threat-intelligence feed %s: %s", feed.name, exc)
 
+        if self.session is None:
+            session.close()
+        if not refreshed:
+            return
+        if failed:
+            # Keep the last complete cache on disk so a partial refresh is retried.
+            for kind, values in new_iocs.items():
+                self.iocs[kind].update(values)
+            return
         self.iocs = new_iocs
         self._save_to_cache()
 

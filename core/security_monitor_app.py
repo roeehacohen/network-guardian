@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from core.alert_manager import AlertManager
 from core.base import AbstractPacketSource, AbstractVulnerabilityClient
 from core.device_tracker import DeviceTracker
@@ -28,18 +30,33 @@ class SecurityMonitor:
         self.config = config
         self.packet_source = packet_source
         self.device_tracker = device_tracker
+        self.device_tracker.packet_store_enabled = config.packet_store_enabled
+        self.device_tracker.connection_window_seconds = config.detection.beacon_window_seconds
+        self._last_cycle = time.monotonic()
+        self._event_time = 0.0
         self.analyzer = analyzer
         self.vulnerability_client = vulnerability_client
         self.correlator = correlator
         self.alert_manager = alert_manager
 
     def run_once(self) -> list[Alert]:
-        for metadata in self.packet_source.sniff():
+        batch = self.packet_source.sniff()
+        now = time.monotonic()
+        latest = 0.0
+        for metadata in batch:
+            latest = max(latest, metadata.timestamp)
             self.device_tracker.update(metadata)
 
+        self._event_time = (
+            max(self._event_time, latest) if latest else self._event_time + now - self._last_cycle
+        )
+        self._last_cycle = now
         alerts: list[Alert] = []
         for tracked in self.device_tracker.snapshots():
-            detections = self.analyzer.analyze_tracked_device(tracked)
+            if not tracked.updated:
+                tracked.trim(self._event_time, self.config.detection)
+                continue
+            detections = self.analyzer.analyze_tracked_device(tracked, now=self._event_time)
             if not detections:
                 continue
             cves_by_service = self._lookup_cves_for_device(tracked.snapshot.services)
@@ -48,6 +65,8 @@ class SecurityMonitor:
                 alerts.append(self.alert_manager.build_alert(detection, related_cves, confidence))
 
         self.alert_manager.emit(alerts)
+        for tracked in self.device_tracker.snapshots():
+            tracked.updated = False
         return alerts
 
     def _lookup_cves_for_device(self, services: set[str]) -> dict[str, list]:

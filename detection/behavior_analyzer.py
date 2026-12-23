@@ -25,7 +25,8 @@ class BehaviorAnalyzer(AbstractAnalyzer):
         detections.extend(self._detect_snapshot_dns_entropy(device))
         return detections
 
-    def analyze_tracked_device(self, tracked: TrackedDevice) -> list[Detection]:
+    def analyze_tracked_device(self, tracked: TrackedDevice, *, now: float | None = None) -> list[Detection]:
+        tracked.trim(tracked.snapshot.last_seen if now is None else now, self.config)
         detections = self.analyze(tracked.snapshot)
         detections.extend(self._detect_beaconing(tracked))
         detections.extend(self._detect_repeated_dns_failures(tracked))

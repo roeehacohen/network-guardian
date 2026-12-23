@@ -26,7 +26,8 @@ class NVDClient(AbstractVulnerabilityClient):
     def __init__(self, config: NVDConfig) -> None:
         self.config = config
         self.storage = JSONStorage(config.cache_path)
-        self.cache = self.storage.read()
+        cached = self.storage.read()
+        self.cache = cached if isinstance(cached, dict) else {}
         self.logger = logging.getLogger(__name__)
 
     def lookup(self, software_name: str) -> list[CVERecord]:
@@ -36,6 +37,8 @@ class NVDClient(AbstractVulnerabilityClient):
             return cached
 
         records = self._fetch_from_api(cache_key)
+        if records is None:
+            return []
         self._store_cached(cache_key, records)
         return records
 
@@ -44,24 +47,29 @@ class NVDClient(AbstractVulnerabilityClient):
         if not isinstance(entry, dict):
             return None
         expires_at = entry.get("expires_at")
-        if not isinstance(expires_at, (int, float)) or expires_at < time():
+        if not isinstance(expires_at, (int, float)) or expires_at <= time():
             return None
         raw_records = entry.get("records", [])
         if not isinstance(raw_records, list):
             return None
-        return [CVERecord(**item) for item in raw_records if isinstance(item, dict)]
+        try:
+            return [CVERecord(**item) for item in raw_records]
+        except TypeError:
+            return None
 
     def _store_cached(self, cache_key: str, records: list[CVERecord]) -> None:
-        self.cache[cache_key] = {
+        entry = {
             "expires_at": time() + self.config.cache_ttl_seconds,
             "records": [asdict(record) for record in records],
         }
-        self.storage.write(self.cache)
+        with self.storage.transaction() as cache:
+            cache[cache_key] = entry
+        self.cache = cache
 
-    def _fetch_from_api(self, cache_key: str) -> list[CVERecord]:
+    def _fetch_from_api(self, cache_key: str) -> list[CVERecord] | None:
         if requests is None:
             self.logger.warning("requests is not installed; NVD enrichment is disabled")
-            return []
+            return None
 
         params = urlencode({"keywordSearch": cache_key})
         target_url = f"{self.config.base_url}?{params}"
@@ -78,13 +86,15 @@ class NVDClient(AbstractVulnerabilityClient):
                 )
                 response.raise_for_status()
                 payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("vulnerabilities"), list):
+                    return None
                 return self._normalize(payload)
             except (requests.RequestException, json.JSONDecodeError, ValueError) as exc:
                 self.logger.warning("NVD lookup failed for %s: %s", cache_key, exc)
                 if attempt == self.config.max_retries - 1:
-                    return []
+                    return None
                 sleep(self.config.backoff_seconds * (attempt + 1))
-        return []
+        return None
 
     def _normalize(self, payload: dict[str, Any]) -> list[CVERecord]:
         vulnerabilities = payload.get("vulnerabilities", [])
@@ -93,12 +103,14 @@ class NVDClient(AbstractVulnerabilityClient):
             if not isinstance(item, dict):
                 continue
             cve = item.get("cve", {})
+            if not isinstance(cve, dict):
+                continue
             cve_id = cve.get("id")
             if not isinstance(cve_id, str):
                 continue
             description = self._extract_description(cve)
             metrics = cve.get("metrics", {})
-            severity, score = self._extract_cvss(metrics)
+            severity, score = self._extract_cvss(metrics if isinstance(metrics, dict) else {})
             normalized.append(
                 CVERecord(
                     cve_id=cve_id,
@@ -112,7 +124,7 @@ class NVDClient(AbstractVulnerabilityClient):
     @staticmethod
     def _extract_description(cve: dict[str, Any]) -> str:
         descriptions = cve.get("descriptions", [])
-        for item in descriptions:
+        for item in descriptions if isinstance(descriptions, list) else []:
             if isinstance(item, dict) and item.get("lang") == "en":
                 value = item.get("value")
                 if isinstance(value, str):

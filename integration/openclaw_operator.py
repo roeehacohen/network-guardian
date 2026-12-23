@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from core.action_manager import ActionManager
 from core.job_store import APPROVAL_PENDING, JOB_STATUS_COMPLETED, JOB_STATUS_FAILED
-from gui.runtime import build_web_payload, is_hidden_legacy_job_type, resolve_root_dir
+from gui.runtime import build_alerts, is_hidden_legacy_job_type, resolve_root_dir
 from integration.backend_adapter import BackendAdapter
 from integration.scan_service import DEFAULT_SCAN_TIMEOUT_SECONDS, run_snapshot_scan
 from models.gui_models import DeviceView, SecuritySnapshotView
@@ -54,30 +54,35 @@ class OpenClawOperator:
         self.state_storage = JSONStorage(self.root_dir / OPERATOR_STATE_FILENAME)
         self.alerts_storage = JSONStorage(self.backend_adapter.alerts_path)
 
-    def build_status(self, *, job_limit: int = 12, run_hourly_if_due: bool = True) -> dict[str, Any]:
+    def build_status(
+        self, *, job_limit: int = 12, run_hourly_if_due: bool = True,
+        snapshot_data: tuple[SecuritySnapshotView, dict] | None = None,
+        jobs: list[Any] | None = None,
+    ) -> dict[str, Any]:
         """Build the orchestration-facing OpenClaw status contract."""
         if run_hourly_if_due:
             self.run_hourly_cycle_if_due()
 
-        state = self._load_state()
-        snapshot = self.backend_adapter.load_snapshot()
-        raw_payload = self.alerts_storage.read()
-        jobs = self.action_manager.list_jobs()
+        snapshot, raw_payload = snapshot_data or self.backend_adapter.load_snapshot_data()
+        if jobs is None:
+            jobs = self.action_manager.list_jobs()
         inventory = self._build_inventory(snapshot)
         behavior_evidence = self._build_behavior_evidence(snapshot, raw_payload)
-        pending_approvals = self._build_pending_approvals(jobs)[:job_limit]
+        pending_approvals = self._build_pending_approvals(jobs)
         recommendations = self._build_recommendations(
             inventory_devices=inventory["devices"],
             behavior_evidence=behavior_evidence,
             pending_approvals=pending_approvals,
         )
-        notifications = self._build_notifications(
-            state=state,
-            inventory_devices=inventory["devices"],
-            behavior_evidence=behavior_evidence,
-            pending_approvals=pending_approvals,
-            jobs=jobs,
-        )
+        with self.state_storage.transaction() as state:
+            self._normalize_state(state)
+            notifications = self._build_notifications(
+                state=state,
+                inventory_devices=inventory["devices"],
+                behavior_evidence=behavior_evidence,
+                pending_approvals=pending_approvals,
+                jobs=jobs,
+            )
         operator = self._build_operator_summary(
             inventory=inventory,
             behavior_evidence=behavior_evidence,
@@ -86,16 +91,12 @@ class OpenClawOperator:
             notifications=notifications,
             hourly_loop=state.get("hourly_loop", {}),
         )
-        self._persist_state(
-            inventory_devices=inventory["devices"],
-            notifications=notifications,
-            state=state,
-        )
         return {
             "inventory": inventory,
             "behavior_evidence": behavior_evidence,
             "events": notifications,
-            "pending_approvals": pending_approvals,
+            "pending_approvals": pending_approvals[:max(0, job_limit)],
+            "pending_approvals_omitted": max(0, len(pending_approvals) - max(0, job_limit)),
             "recommendations": recommendations,
             "hourly_loop": dict(state.get("hourly_loop", {})),
             "operator": operator,
@@ -115,27 +116,26 @@ class OpenClawOperator:
 
     def run_hourly_cycle_if_due(self) -> dict[str, Any]:
         """Run the hourly operator discovery loop when the interval has elapsed."""
-        state = self._load_state()
         now = self.now_fn()
-        hourly_loop = state.get("hourly_loop", {})
-        if isinstance(hourly_loop, dict):
-            if "last_run_ts" not in hourly_loop:
-                hourly_loop = {
-                    "interval_seconds": HOURLY_DISCOVERY_INTERVAL_SECONDS,
-                    "last_run_at": None,
-                    "last_run_ts": now,
-                    "next_run_at": self._iso_timestamp(now + HOURLY_DISCOVERY_INTERVAL_SECONDS),
-                    "reason": "scheduled_hourly",
-                    "success": None,
-                    "summary": None,
-                }
-                state["hourly_loop"] = hourly_loop
-                self.state_storage.write(state)
+        with self.state_storage.transaction() as state:
+            self._normalize_state(state)
+            hourly_loop = state["hourly_loop"]
+            last = hourly_loop.get("last_run_ts")
+            initialized = isinstance(last, (float, int)) and 0 <= last <= now
+            if initialized and now - last < HOURLY_DISCOVERY_INTERVAL_SECONDS:
                 return dict(hourly_loop)
-
-            last_run_ts = float(hourly_loop.get("last_run_ts", 0.0) or 0.0)
-            if last_run_ts and now - last_run_ts < HOURLY_DISCOVERY_INTERVAL_SECONDS:
-                return dict(hourly_loop)
+            # Reserve the interval before releasing the lock for slow external I/O.
+            state["hourly_loop"] = {
+                "interval_seconds": HOURLY_DISCOVERY_INTERVAL_SECONDS,
+                "last_run_at": None,
+                "last_run_ts": now,
+                "next_run_at": self._iso_timestamp(now + HOURLY_DISCOVERY_INTERVAL_SECONDS),
+                "reason": "scheduled_hourly",
+                "success": None,
+                "summary": None,
+            }
+            if not initialized:
+                return dict(state["hourly_loop"])
         return self._run_hourly_cycle(reason="scheduled_hourly")
 
     def _run_hourly_cycle(self, *, reason: str) -> dict[str, Any]:
@@ -155,8 +155,7 @@ class OpenClawOperator:
             success = False
             error_message = str(exc)
 
-        snapshot = self.backend_adapter.load_snapshot()
-        raw_payload = self.alerts_storage.read()
+        snapshot, raw_payload = self.backend_adapter.load_snapshot_data()
         behavior_evidence = self._build_behavior_evidence(snapshot, raw_payload)
         summary = self._build_hourly_summary(
             snapshot=snapshot,
@@ -180,9 +179,8 @@ class OpenClawOperator:
         if error_message:
             hourly_loop["error_message"] = error_message
 
-        state = self._load_state()
-        state["hourly_loop"] = hourly_loop
-        self.state_storage.write(state)
+        with self.state_storage.transaction() as state:
+            state["hourly_loop"] = hourly_loop
         return hourly_loop
 
     def _build_inventory(self, snapshot: SecuritySnapshotView) -> dict[str, Any]:
@@ -201,7 +199,6 @@ class OpenClawOperator:
         snapshot: SecuritySnapshotView,
         raw_payload: dict[str, Any],
     ) -> dict[str, Any]:
-        payload = build_web_payload(snapshot, raw_payload if isinstance(raw_payload, dict) else {})
         threat_hits = [
             dict(item)
             for item in raw_payload.get("threat_intelligence_alerts", [])
@@ -219,7 +216,7 @@ class OpenClawOperator:
             if device.risk_level.upper() in {"HIGH", "CRITICAL"}
         ]
         return {
-            "alerts": list(payload.get("alerts", [])),
+            "alerts": build_alerts(snapshot.devices, threat_hits),
             "threat_intelligence_hits": threat_hits,
             "high_risk_devices": high_risk_devices,
         }
@@ -320,7 +317,7 @@ class OpenClawOperator:
         }
         notifications: list[dict[str, Any]] = []
 
-        if known_devices:
+        if "known_inventory_device_uids" in state:
             for device in inventory_devices:
                 device_uid = str(device.get("device_uid", ""))
                 if not device_uid or device_uid in known_devices:
@@ -414,7 +411,7 @@ class OpenClawOperator:
         event_type = str(event["event_type"])
         cooldown_seconds = DEFAULT_EVENT_COOLDOWNS.get(event_type, 15 * 60)
         last_emitted_at = float(cooldowns.get(fingerprint, 0.0) or 0.0)
-        if last_emitted_at and now - last_emitted_at < cooldown_seconds:
+        if fingerprint in cooldowns and (event_type == EVENT_ACTION_RESULT or now - last_emitted_at < cooldown_seconds):
             return
 
         payload = dict(event)
@@ -517,31 +514,16 @@ class OpenClawOperator:
             "exposure_summary": device.exposure_summary,
         }
 
-    def _persist_state(
-        self,
-        *,
-        inventory_devices: list[dict[str, Any]],
-        notifications: list[dict[str, Any]],
-        state: dict[str, Any],
-    ) -> None:
-        del notifications
-        state["known_inventory_device_uids"] = sorted(
-            {
-                str(device.get("device_uid"))
-                for device in inventory_devices
-                if isinstance(device.get("device_uid"), str)
-            }
-        )
-        self.state_storage.write(state)
-
-    def _load_state(self) -> dict[str, Any]:
-        payload = self.state_storage.read()
-        if not isinstance(payload, dict):
-            return {}
-        payload.setdefault("known_inventory_device_uids", [])
-        payload.setdefault("event_cooldowns", {})
-        payload.setdefault("hourly_loop", {})
-        return payload
+    @staticmethod
+    def _normalize_state(state: dict[str, Any]) -> None:
+        if not isinstance(state.get("known_inventory_device_uids"), list):
+            state.pop("known_inventory_device_uids", None)
+        if not isinstance(state.get("hourly_loop"), dict):
+            state["hourly_loop"] = {}
+        cooldowns = state.get("event_cooldowns")
+        state["event_cooldowns"] = {
+            key: ts for key, ts in cooldowns.items() if isinstance(ts, (int, float))
+        } if isinstance(cooldowns, dict) else {}
 
     @staticmethod
     def _default_scan_runner(root_dir: Path, *, scan_timeout_seconds: int) -> tuple[dict[str, Any], int, int]:

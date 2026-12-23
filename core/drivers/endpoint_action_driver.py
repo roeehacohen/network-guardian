@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from threading import local
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -31,7 +32,15 @@ class EndpointActionDriver(BaseActionDriver):
         self.session = session or requests.Session()
         self.timeout_seconds = self._coerce_timeout(self.config.get("timeout_seconds"))
         self.verify_tls = bool(self.config.get("verify_tls", True))
-        self.last_error_message: Optional[str] = None
+        self._request_state = local()
+
+    @property
+    def last_error_message(self) -> str | None:
+        return getattr(self._request_state, "error", None)
+
+    @last_error_message.setter
+    def last_error_message(self, message: str | None) -> None:
+        self._request_state.error = message
 
     def trigger_scan(self, profile: DeviceProfile) -> List[Dict[str, Any]]:
         """Request a remote endpoint scan and return normalized findings."""
@@ -213,7 +222,7 @@ class EndpointActionDriver(BaseActionDriver):
             self.last_error_message = "Agent returned an invalid JSON body."
             self.logger.error("%s for %s", self.last_error_message, job_url)
             return None
-        if payload.get("success") is False:
+        if payload.get("success") is not True:
             self.last_error_message = str(payload.get("error_message", "Unknown error"))
             self.logger.error(
                 "Agent job %s failed at %s: %s",

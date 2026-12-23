@@ -60,7 +60,7 @@ def build_web_payload(snapshot: SecuritySnapshotView, raw_payload: dict[str, Any
             "critical_findings": snapshot.summary.critical_findings,
         },
         "devices": [_serialize_web_device(device) for device in snapshot.devices],
-        "alerts": _build_alerts(snapshot.devices, threat_alerts),
+        "alerts": build_alerts(snapshot.devices, threat_alerts)[:20],
         "source_label": snapshot.source_label,
         "snapshot": {
             "captured_at": snapshot.captured_at,
@@ -104,15 +104,20 @@ def serialize_endpoint_job(job: EndpointJob, result: EndpointJobResult | None = 
     return payload
 
 
-def list_serialized_jobs(manager: ActionManager, *, limit: int) -> list[dict[str, Any]]:
+def list_serialized_jobs(
+    manager: ActionManager, *, limit: int, jobs: list[EndpointJob] | None = None,
+) -> list[dict[str, Any]]:
     """Return recent endpoint jobs, newest first."""
-    jobs = manager.list_jobs()
-    active_jobs = [job for job in jobs if not is_hidden_legacy_job_type(getattr(job, "job_type", None))]
-    selected_jobs = list(reversed(active_jobs[-limit:]))
-    return [
-        serialize_endpoint_job(job, manager.get_job_result(job.job_id))
-        for job in selected_jobs
-    ]
+    if jobs is None:
+        jobs = manager.list_jobs()
+    active = [job for job in jobs if not is_hidden_legacy_job_type(job.job_type)]
+    selected = list(reversed(active))[:max(0, limit)]
+    batch = getattr(manager, "get_job_results", None)
+    if callable(batch):
+        results = batch([job.job_id for job in selected])
+    else:
+        results = {job.job_id: manager.get_job_result(job.job_id) for job in selected}
+    return [serialize_endpoint_job(job, results.get(job.job_id)) for job in selected]
 
 
 def is_hidden_legacy_job_type(job_type: object) -> bool:
@@ -160,10 +165,14 @@ def resolve_target_device_uid(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def build_endpoints(devices: list[DeviceView], manager: ActionManager) -> list[dict[str, Any]]:
+def build_endpoints(
+    devices: list[DeviceView], manager: ActionManager, *, jobs: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Build endpoint summaries with agent-target context and recent jobs."""
     latest_jobs: dict[str, dict[str, Any]] = {}
-    for job in list_serialized_jobs(manager, limit=100):
+    if jobs is None:
+        jobs = list_serialized_jobs(manager, limit=100)
+    for job in jobs:
         latest_jobs.setdefault(str(job.get("device_uid", "")), job)
 
     endpoints: list[dict[str, Any]] = []
@@ -299,7 +308,7 @@ def _normalize_identity_token(value: Any) -> str:
     return "".join(character.lower() for character in value if character.isalnum())
 
 
-def _build_alerts(devices: list[DeviceView], threat_alerts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_alerts(devices: list[DeviceView], threat_alerts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build a compact alert list for the web dashboard."""
     alerts: list[dict[str, Any]] = []
     for device in devices:
@@ -324,7 +333,7 @@ def _build_alerts(devices: list[DeviceView], threat_alerts: list[dict[str, Any]]
             }
         )
 
-    return alerts[:20]
+    return alerts
 
 
 def _listify(*values: Any) -> list[str]:

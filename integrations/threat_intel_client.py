@@ -36,23 +36,13 @@ class ThreatIntelClient:
 
     def _load_from_cache(self) -> None:
         """Loads the IP set from a local JSON file and updates it if stale."""
-        try:
-            data = self.storage.read()
-            if not isinstance(data, dict):
-                self.logger.warning("Threat intel cache is malformed. Re-fetching.")
-                self.update_feed()
+        data = self.storage.read()
+        if isinstance(data, dict) and isinstance(data.get("ips"), list):
+            self.malicious_ips = {ip for ip in data["ips"] if isinstance(ip, str)}
+            updated = data.get("last_updated")
+            if isinstance(updated, (int, float)) and 0 <= time.time() - updated <= CACHE_TTL_SECONDS:
                 return
-
-            last_updated = data.get("last_updated", 0)
-            if time.time() - last_updated > CACHE_TTL_SECONDS:
-                self.logger.info("Threat intelligence feed is stale. Updating.")
-                self.update_feed()
-            else:
-                self.logger.info("Loading threat intelligence feed from cache.")
-                self.malicious_ips = set(data.get("ips", []))
-        except FileNotFoundError:
-            self.logger.info("Threat intelligence cache not found. Fetching new feed.")
-            self.update_feed()
+        self.update_feed()
 
     def update_feed(self) -> None:
         """

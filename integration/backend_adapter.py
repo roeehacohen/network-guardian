@@ -34,23 +34,29 @@ class BackendAdapter:
         self.router_client_provider = router_client_provider
 
     def load_snapshot(self) -> SecuritySnapshotView:
+        return self.load_snapshot_data()[0]
+
+    def load_snapshot_data(self) -> tuple[SecuritySnapshotView, dict]:
+        """Return the view and the raw input from one file read."""
         audit_metadata = self._load_audit_metadata()
         router_clients = self._load_router_clients()
         alerts_payload = JSONStorage(self.alerts_path).read()
-        if alerts_payload:
+        if isinstance(alerts_payload, dict) and alerts_payload:
             return self._from_backend_payload(
                 alerts_payload,
                 source_label="Live backend data",
                 audit_metadata=audit_metadata,
                 router_clients=router_clients,
-            )
+            ), alerts_payload
         mock_payload = JSONStorage(self.mock_data_path).read()
+        if not isinstance(mock_payload, dict):
+            mock_payload = {}
         return self._from_backend_payload(
             mock_payload,
             source_label="Mock demonstration data",
             audit_metadata=audit_metadata,
             router_clients=router_clients,
-        )
+        ), mock_payload
 
     def _from_backend_payload(
         self,
@@ -89,6 +95,14 @@ class BackendAdapter:
         )
 
     @staticmethod
+    def _score(value: object) -> float:
+        try:
+            score = float(value)
+        except (ValueError, TypeError, OverflowError):
+            return 0.0
+        return score if 0 <= score <= 10 else 0.0
+
+    @staticmethod
     def _build_device(
         item: dict,
         *,
@@ -99,7 +113,7 @@ class BackendAdapter:
             VulnerabilityView(
                 cve_id=str(vuln.get("cve_id", "UNKNOWN")),
                 severity=str(vuln.get("severity", "UNKNOWN")),
-                cvss_score=float(vuln.get("cvss_score", 0.0) or 0.0),
+                cvss_score=BackendAdapter._score(vuln.get("cvss_score")),
                 description=str(vuln.get("description", "")),
             )
             for vuln in item.get("cves_found", item.get("vulnerabilities", []))
@@ -210,10 +224,10 @@ class BackendAdapter:
             value = item.get(key)
             if isinstance(value, str) and value:
                 return value
-        if ip_address != "Unknown":
-            return f"device:{ip_address}"
         if mac_address != "Unknown":
             return f"device:{mac_address.lower()}"
+        if ip_address != "Unknown":
+            return f"device:{ip_address}"
         if hostname != "Unknown":
             return f"device:{hostname}"
         return "device:unknown"
@@ -237,7 +251,7 @@ class BackendAdapter:
             total_devices=len(devices),
             vulnerable_devices=sum(1 for item in devices if item.vulnerabilities),
             overall_risk_level=overall_risk_level,
-            overall_risk_score=BackendAdapter._risk_score_for_level(overall_risk_level),
+            overall_risk_score=BackendAdapter._risk_score_for_level(overall_risk_level) if devices else 0,
             critical_findings=critical_findings,
         )
 
@@ -378,7 +392,7 @@ class BackendAdapter:
             return {}
 
         index: dict[str, dict[str, str]] = {}
-        for item in payload.get("new_devices", []):
+        for item in payload.get("new_devices") or []:
             if not isinstance(item, dict):
                 continue
             data: dict[str, str] = {}
@@ -389,12 +403,14 @@ class BackendAdapter:
             if not data:
                 continue
 
+            mac_address = self._normalize_mac(item.get("mac"))
+            if mac_address:
+                data["mac"] = mac_address
             ip_address = item.get("ip")
             if isinstance(ip_address, str) and ip_address.strip():
                 self._merge_audit_index_entry(index, f"ip:{ip_address.strip()}", data)
 
-            mac_address = item.get("mac")
-            if isinstance(mac_address, str) and mac_address.strip():
+            if mac_address:
                 self._merge_audit_index_entry(index, f"mac:{mac_address.strip().lower()}", data)
         return index
 
@@ -417,9 +433,10 @@ class BackendAdapter:
         mac_address: str,
     ) -> dict[str, str]:
         """Find any audit metadata matching the device identity."""
-        for key in (f"ip:{ip_address}", f"mac:{mac_address.lower()}"):
-            if key in audit_metadata:
-                return audit_metadata[key]
+        for key in (f"mac:{mac_address.lower()}", f"ip:{ip_address}"):
+            label = audit_metadata.get(key)
+            if label and (mac_address == "Unknown" or label.get("mac", mac_address.lower()) == mac_address.lower()):
+                return label
         return {}
 
     def _load_router_clients(self) -> list[dict[str, Any]]:
@@ -451,11 +468,17 @@ class BackendAdapter:
         mac_address = BackendAdapter._normalize_mac(
             item.get("mac_address") or item.get("mac")
         )
+        if ip_address:
+            try:
+                ipaddress.ip_address(ip_address)
+            except ValueError:
+                ip_address = None
         if ip_address is None and mac_address is None:
             return None
 
         last_seen = BackendAdapter._first_non_empty_string(item.get("last_seen")) or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return {
+            "device_uid": BackendAdapter._first_non_empty_string(item.get("device_uid"), item.get("uid")),
             "device_ip": ip_address or "Unknown",
             "mac_address": mac_address or "Unknown",
             "device_name": BackendAdapter._first_non_empty_string(
@@ -614,9 +637,7 @@ class BackendAdapter:
         if not isinstance(value, str) or not value.strip():
             return None
         normalized = value.strip().lower()
-        if normalized.count(":") != 5:
-            return normalized
-        return normalized
+        return normalized if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", normalized) else None
 
     @staticmethod
     def _is_human_device_name(value: object) -> bool:

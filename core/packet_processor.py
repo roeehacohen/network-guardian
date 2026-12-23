@@ -160,7 +160,7 @@ class PacketProcessor:
         if layer is None or not packet.haslayer(layer):
             return []
 
-        ip, mac = self._extract_and_validate_mac_ip(packet)
+        mac, ip = self._extract_and_validate_mac_ip(packet)
         if not ip or not mac:
             return []
 

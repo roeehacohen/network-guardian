@@ -145,8 +145,7 @@ class MainWindow(QMainWindow):
         return layout
 
     def load_snapshot(self) -> None:
-        snapshot = self.adapter.load_snapshot()
-        status_payload = self.openclaw_adapter.get_status()
+        status_payload, snapshot = self.openclaw_adapter.get_status_with_snapshot()
         summary = status_payload.get("summary", {})
         agent = status_payload.get("agent", {})
 

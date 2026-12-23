@@ -278,7 +278,17 @@ class NetworkGuardian:
             self._write_json(force=True)
             return
 
-        for item in data.get("new_devices", []):
+        if not isinstance(data, dict):
+            self._backup_corrupt_audit_file()
+            self._write_json(force=True)
+            return
+
+        def rows(key: str):
+            values = data.get(key)
+            if isinstance(values, list):
+                yield from (item for item in values if isinstance(item, dict))
+
+        for item in rows("new_devices"):
             record = self._deserialize_device_record(item)
             if record is None:
                 continue
@@ -290,17 +300,17 @@ class NetworkGuardian:
             self._upsert_new_device_history(self._build_device_entry(record.ip, loaded_details))
             self.device_metadata[record.ip] = loaded_details
 
-        for item in data.get("new_device_bursts", []):
+        for item in rows("new_device_bursts"):
             if self._is_valid_device_burst(item):
                 self.new_device_bursts.append(item)
 
-        for item in data.get("dns_queries", []):
+        for item in rows("dns_queries"):
             ip = item.get("ip")
             domain = item.get("domain")
             if ip and domain:
                 self.dns_queries.append({"ip": ip, "domain": domain})
 
-        for item in data.get("bandwidth_alerts", []):
+        for item in rows("bandwidth_alerts"):
             ip = item.get("ip")
             byte_count = item.get("bytes")
             window_seconds = item.get("window_seconds")
@@ -311,7 +321,7 @@ class NetworkGuardian:
 
         # Persisted out-of-country alerts are restored for continuity in the
         # user-facing audit log, but rolling counters themselves remain in-memory.
-        for item in data.get("out_of_country_alerts", []):
+        for item in rows("out_of_country_alerts"):
             ip = item.get("ip")
             destination_ip = item.get("destination_ip")
             country_code = item.get("country_code")
@@ -334,9 +344,8 @@ class NetworkGuardian:
                     }
                 )
 
-        for item in data.get("suspicion_alerts", []):
-            if isinstance(item, dict):
-                self.suspicion_alerts.append(item)
+        for item in rows("suspicion_alerts"):
+            self.suspicion_alerts.append(item)
 
         security_events = data.get("security_events", [])
         if isinstance(security_events, list):
@@ -1428,7 +1437,7 @@ class NetworkGuardian:
 
         existing_score = self._device_record_priority(existing.ip)
         new_score = self._device_record_priority(record.ip)
-        if new_score > existing_score:
+        if new_score > existing_score or (new_score == existing_score == 4 and record.ip != existing.ip):
             self._replace_device_record(existing, record, timestamp)
             return record
 
@@ -1452,6 +1461,7 @@ class NetworkGuardian:
         self.known_devices[new_record] = timestamp
         self.device_by_mac[new_record.mac] = new_record
         self._refresh_device_history_mac(old_record, new_record, new_details)
+        self._dirty = True
 
     @staticmethod
     def _device_record_priority(ip_text: str) -> int:

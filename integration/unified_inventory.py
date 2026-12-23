@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 import ipaddress
 from typing import Any, Iterable
 
@@ -72,6 +72,7 @@ class UnifiedInventoryRecord:
     ssids: set[str] = field(default_factory=set)
     snapshot_is_stale: bool = False
     ip_source_map: dict[str, set[str]] = field(default_factory=dict, repr=False)
+    device_uid: str | None = None
 
     def match_reason(self, other: "UnifiedInventoryRecord") -> str | None:
         """Return the merge reason when two normalized observations can merge."""
@@ -107,14 +108,11 @@ class UnifiedInventoryRecord:
 
         if self.mac_address is None and other.mac_address:
             self.mac_address = other.mac_address
-        if _pick_text_value(other.device_name, current=self.device_name, human_only=True):
-            self.device_name = _pick_text_value(other.device_name, current=self.device_name, human_only=True)
-        if _pick_manufacturer(other.manufacturer, current=self.manufacturer):
-            self.manufacturer = _pick_manufacturer(other.manufacturer, current=self.manufacturer)
-        if _pick_text_value(other.hostname, current=self.hostname):
-            self.hostname = _pick_text_value(other.hostname, current=self.hostname)
-        if _pick_device_type(other.device_type, current=self.device_type):
-            self.device_type = _pick_device_type(other.device_type, current=self.device_type)
+        self.device_uid = self.device_uid or other.device_uid
+        self.device_name = _pick_text_value(other.device_name, current=self.device_name, human_only=True)
+        self.manufacturer = _pick_manufacturer(other.manufacturer, current=self.manufacturer)
+        self.hostname = _pick_text_value(other.hostname, current=self.hostname)
+        self.device_type = _pick_device_type(other.device_type, current=self.device_type)
         if _is_newer_timestamp(other.last_seen, self.last_seen):
             self.last_seen = other.last_seen
         if _risk_value(other.risk_level) > _risk_value(self.risk_level):
@@ -186,6 +184,7 @@ class UnifiedInventoryRecord:
         """Serialize the merged record into the adapter-facing device payload."""
         primary_ip = _pick_primary_ip(self.ip_addresses)
         return {
+            "device_uid": self.device_uid,
             "device_ip": primary_ip or "Unknown",
             "ip_addresses": _sort_ip_addresses(self.ip_addresses),
             "mac_address": self.mac_address or "Unknown",
@@ -264,6 +263,7 @@ def _normalize_backend_device(item: dict[str, Any], *, snapshot_is_stale: bool) 
         return None
 
     record = UnifiedInventoryRecord(
+        device_uid=_normalize_label(item.get("device_uid") or item.get("uid")),
         ip_addresses=ip_addresses,
         mac_address=mac_address,
         hostname=_normalize_label(item.get("hostname")),
@@ -312,6 +312,7 @@ def _normalize_router_client(item: dict[str, Any]) -> UnifiedInventoryRecord | N
     device_type = _normalize_device_type(item.get("device_type") or item.get("type"))
 
     record = UnifiedInventoryRecord(
+        device_uid=_normalize_label(item.get("device_uid") or item.get("uid")),
         ip_addresses=ip_addresses,
         mac_address=mac_address,
         hostname=hostname,
@@ -539,7 +540,9 @@ def _parse_timestamp(value: str) -> datetime | None:
     if not value or value == "Unknown":
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        # Legacy snapshots used UTC without an explicit offset.
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except ValueError:
         return None
 
@@ -603,6 +606,8 @@ def _ip_priority(ip_text: str) -> tuple[int, str]:
     parsed_ip = _safe_ip_address(ip_text)
     if parsed_ip is None:
         return (0, ip_text)
+    if parsed_ip.is_link_local:
+        return (1, ip_text)
     if isinstance(parsed_ip, ipaddress.IPv4Address):
         if str(parsed_ip) == "0.0.0.0":
             return (-1, ip_text)
@@ -611,8 +616,6 @@ def _ip_priority(ip_text: str) -> tuple[int, str]:
         return (2, ip_text)
     if parsed_ip.is_private:
         return (4, ip_text)
-    if parsed_ip.is_link_local:
-        return (1, ip_text)
     return (2, ip_text)
 
 

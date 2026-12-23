@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, UTC
-from pathlib import Path
 import uuid
-from typing import Optional, List
 
-from sqlmodel import Session, select, create_engine, SQLModel
+from sqlalchemy import update
+from sqlmodel import Session, select
+
 from models.database import EndpointJobModel, EndpointJobResultModel, create_db_engine, init_db
 from models.entities import EndpointJob, EndpointJobResult
 
@@ -76,6 +76,40 @@ class EndpointJobStore:
             job = session.get(EndpointJobModel, job_id)
             return self._to_entity(job) if job else None
 
+    def approve(self, job_id: str, approved_by: str) -> EndpointJob | None:
+        """Only the first decision for a pending request can change the approval."""
+        with Session(self.engine) as session:
+            session.execute(
+                update(EndpointJobModel)
+                .where(
+                    EndpointJobModel.job_id == job_id,
+                    EndpointJobModel.status == JOB_STATUS_PENDING,
+                    EndpointJobModel.approval_status == APPROVAL_PENDING,
+                )
+                .values(
+                    approval_status=APPROVAL_APPROVED,
+                    approved_by=approved_by,
+                    updated_at=self._timestamp(),
+                )
+            )
+            session.commit()
+        return self.get_job(job_id)
+
+    def claim(self, job_id: str) -> bool:
+        """Use a conditional write so independent workers cannot both start a job."""
+        with Session(self.engine) as session:
+            result = session.execute(
+                update(EndpointJobModel)
+                .where(
+                    EndpointJobModel.job_id == job_id,
+                    EndpointJobModel.status == JOB_STATUS_PENDING,
+                    EndpointJobModel.approval_status.in_((APPROVAL_APPROVED, APPROVAL_NOT_REQUIRED)),
+                )
+                .values(status=JOB_STATUS_RUNNING, updated_at=self._timestamp(), error_message=None)
+            )
+            session.commit()
+            return result.rowcount == 1
+
     def update_job(
         self,
         job_id: str,
@@ -85,26 +119,29 @@ class EndpointJobStore:
         approved_by: str | None = None,
         error_message: str | None = None,
     ) -> EndpointJob | None:
-        """Update one job in-place and persist the modified record."""
-        with Session(self.engine) as session:
-            job_db = session.get(EndpointJobModel, job_id)
-            if not job_db:
-                return None
+        """Legacy updates may annotate a job. Only claim and record_result advance it."""
+        if status == JOB_STATUS_RUNNING:
+            self.claim(job_id)
+            return self.get_job(job_id)
 
-            if status:
-                job_db.status = status
-            if approval_status:
-                job_db.approval_status = approval_status
-            if approved_by is not None:
-                job_db.approved_by = approved_by
-            if error_message is not None:
-                job_db.error_message = error_message
-
-            job_db.updated_at = self._timestamp()
-            session.add(job_db)
-            session.commit()
-            session.refresh(job_db)
-            return self._to_entity(job_db)
+        statement = update(EndpointJobModel).where(EndpointJobModel.job_id == job_id)
+        if status is not None:
+            statement = statement.where(EndpointJobModel.status == status)
+        if approval_status is not None or approved_by is not None:
+            statement = statement.where(
+                EndpointJobModel.approval_status.in_((APPROVAL_PENDING, APPROVAL_NOT_REQUIRED))
+            )
+        values = {
+            "approval_status": approval_status,
+            "approved_by": approved_by,
+            "error_message": error_message,
+        }
+        changes = {key: value for key, value in values.items() if value is not None}
+        if changes:
+            with Session(self.engine) as session:
+                session.execute(statement.values(**changes, updated_at=self._timestamp()))
+                session.commit()
+        return self.get_job(job_id)
 
     def record_result(
         self,
@@ -115,7 +152,7 @@ class EndpointJobStore:
         output: dict[str, object] | None = None,
         error_message: str | None = None,
     ) -> EndpointJobResult:
-        """Persist or replace the execution result for a job."""
+        """Commit terminal status and its single result in one transaction."""
         result_db = EndpointJobResultModel(
             job_id=job_id,
             device_uid=device_uid,
@@ -125,8 +162,23 @@ class EndpointJobStore:
             error_message=error_message,
         )
 
-        with Session(self.engine) as session:
-            session.merge(result_db)
+        with Session(self.engine, expire_on_commit=False) as session:
+            changed = session.execute(
+                update(EndpointJobModel)
+                .where(
+                    EndpointJobModel.job_id == job_id,
+                    EndpointJobModel.status == JOB_STATUS_RUNNING,
+                    EndpointJobModel.device_uid == device_uid,
+                )
+                .values(
+                    status=JOB_STATUS_COMPLETED if success else JOB_STATUS_FAILED,
+                    error_message=error_message,
+                    updated_at=result_db.completed_at,
+                )
+            )
+            if changed.rowcount != 1:
+                raise ValueError("Only a running job can record its result")
+            session.add(result_db)
             session.commit()
 
         return EndpointJobResult(
@@ -137,6 +189,18 @@ class EndpointJobStore:
             output=result_db.output,
             error_message=error_message,
         )
+
+    def get_results(self, job_ids: list[str]) -> dict[str, EndpointJobResult]:
+        """Fetch results in bounded batches for the dashboard and its endpoint list."""
+        results = {}
+        with Session(self.engine) as session:
+            for start in range(0, len(job_ids), 500):
+                query = select(EndpointJobResultModel).where(
+                    EndpointJobResultModel.job_id.in_(job_ids[start : start + 500])
+                )
+                for row in session.exec(query):
+                    results[row.job_id] = EndpointJobResult(**row.model_dump())
+        return results
 
     def get_result(self, job_id: str) -> EndpointJobResult | None:
         """Return the stored result for one job, if present."""
