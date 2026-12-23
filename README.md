@@ -110,8 +110,9 @@ flowchart TD
   requires `NETWORK_GUARDIAN_AGENT_ALLOW_PROCESS_TERMINATION=true`.
 - Web jobs remain pending until a trusted operator approves them through the
   OpenClaw adapter. The web dashboard does not itself grant approval.
-- Local configuration, captures, caches, databases, and job histories are excluded
-  from Git and the Docker build context.
+- Keep local configuration, captures, caches, databases, and job histories out
+  of commits. In a fresh clone, add local paths to `.git/info/exclude` and
+  review `git status` before staging changes.
 
 For an optional dashboard container, run `docker build -t network-guardian .`
 from this directory, then `docker run --rm -p 127.0.0.1:8080:8080 network-guardian`.

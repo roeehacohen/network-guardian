@@ -319,7 +319,7 @@ Automatic web-scan settings are persisted locally in:
 
 - `dashboard_auto_scan.json`
 
-That file is runtime-local and is ignored by Git.
+Keep this file local by adding `/dashboard_auto_scan.json` to `.git/info/exclude`.
 
 If port `8080` is already in use, the dashboard will automatically fall back to the next available port. You can also force a specific bind address with:
 
