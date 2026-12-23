@@ -1,17 +1,19 @@
 # Network Guardian
 
-Network Guardian is a local network visibility and security analysis project. It combines passive packet monitoring, behavioral detection, vulnerability enrichment, and two dashboard modes on top of the same backend data model.
+Network Guardian helps you review devices, traffic patterns, and alerts on a local
+network. Run it as a standalone Python application or connect it to OpenClaw
+to review recommendations and approve endpoint jobs. The Flask dashboard and
+optional Qt desktop app share the same inventory model.
 
-The primary goal of this project is to add a reusable network-monitoring and security-response capability to OpenClaw. It is structured so it can run as a standalone Python application, but it is also intended to be consumed as an OpenClaw skill and integration layer for monitoring, endpoint actions, and dashboard-driven security workflows.
+This portfolio prototype uses heuristic detection. A match between a service
+and a CVE is a lead for investigation. Confirm the installed software version
+and configuration before drawing conclusions. Router integrations depend on
+firmware and need hardware validation.
 
-## Quick review
+## Try the dashboard
 
-Network Guardian is a portfolio prototype for local network monitoring and
-approval-based endpoint orchestration. Detection is heuristic; service-to-CVE
-matches are investigation leads and do not prove that a host is vulnerable.
-Router integrations depend on device firmware and need hardware validation.
-
-**Try the dashboard without packet-capture privileges:**
+Use Python 3.11 or newer. The sample dashboard runs without packet capture
+privileges, router credentials, or an endpoint token.
 
 ```bash
 python3 -m venv .venv
@@ -20,50 +22,87 @@ python -m pip install -r requirements.txt
 python gui_main.py
 ```
 
-Open http://127.0.0.1:8080. A fresh checkout uses the clearly labeled synthetic
-fixture in `mock_data/security_snapshot.json` when no live snapshot exists.
-Loading the dashboard does not require capturing traffic. The Refresh control
-starts an active discovery/capture cycle; use it only on an authorized network.
-No router credentials or endpoint token are needed to inspect the sample UI.
+Open [the local dashboard](http://127.0.0.1:8080). A fresh checkout displays
+the labeled [sample snapshot](mock_data/security_snapshot.json) when no live
+snapshot exists. **Refresh** starts active discovery and capture. Use it only
+on an authorized network.
 
-**Run the checks:**
+## Tests and continuous integration
+
+The Ubuntu run
+passed **425 tests with 96.57% statement coverage** on both Python 3.11 and
+3.12. Each Python version
+runs independently. The [workflow](.github/workflows/ci.yml) requires at least
+**95% aggregate statement coverage** across the application, including the
+desktop UI and legacy modules.
+
+To reproduce the full suite, start in the project root with the virtual
+environment activated. On **Ubuntu**, install the Qt runtime libraries first.
+Even offscreen tests load `libEGL.so.1`, provided by `libegl1`.
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-python -m ruff check .
-python -m build
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
 ```
 
-The GitHub Actions workflow runs tests, focused correctness linting, and package
-builds on Python 3.11 and 3.12. Integration tests use mocked endpoints and temporary
-storage; passing tests does not establish real-router or production validation.
+Run the same checks as CI on Linux or macOS. The offscreen setting applies
+only to the test process so the desktop app can still open normally.
 
-### Architecture at a glance
+```bash
+python -m pip install -r requirements-desktop.txt -r requirements-dev.txt
+python -m ruff check .
+QT_QPA_PLATFORM=offscreen python -m coverage run -m pytest -q
+python -m coverage report
+python -m build
+python -m pip check
+```
+
+Component and integration tests use synthetic traffic, simulated endpoints,
+temporary SQLite databases, Flask's test client, and offscreen Qt widgets.
+They cover concurrent approvals, device address changes, cache expiry, and
+dashboard consistency. Live routers, packet capture permissions, and production
+load require separate validation.
+
+## How the system works
 
 ```mermaid
 flowchart TD
-    Packets["Scapy packet metadata"] --> Tracker["Device tracker"]
-    Tracker --> Detection["Behavioral rules"]
-    NVD["NVD enrichment and cache"] --> Detection
-    Detection --> Persistence["SQLite alerts and jobs"]
-    Persistence --> Adapter["Backend and OpenClaw adapters"]
-    Adapter --> UI["Flask and PySide6 dashboards"]
-    Adapter --> Approval["Operator approval"]
-    Approval --> Agent["Authenticated endpoint agent"]
+    Packets["Packet metadata"] --> Tracker["Device tracker"]
+    Tracker --> Detection["Windowed behavioral rules"]
+    Detection --> Correlation["Alert correlation"]
+    NVD["NVD data and cache"] --> Correlation
+    Correlation --> Alerts["SQLite alerts"]
+    Scan["Snapshot service"] --> Snapshot["JSON snapshot"]
+    Snapshot --> Adapter["Inventory adapter"]
+    Adapter --> UI["Flask and Qt dashboards"]
+    Adapter --> Operator["OpenClaw operator"]
+    Operator --> Jobs["SQLite jobs and results"]
+    Jobs --> Approval["Operator approval"]
+    Approval --> Agent["Endpoint agent"]
 ```
 
-The newer monitoring entrypoint persists alerts to SQLite. Dashboard snapshots
-use JSON via the scan service, so these paths should be evaluated separately.
-Core analysis, the OpenClaw orchestration layer, and the UI are separate modules;
-`integration/` contains adapters, while `integrations/` contains external data clients.
+### Reading the results
+
+- **Traffic** — The monitor measures bandwidth and DNS activity over rolling
+  windows. It groups packets by protocol, addresses, and ports in both
+  directions. Distinct sessions that reuse the same tuple within the window
+  can appear as one connection.
+- **Inventory** — The adapter prefers an explicit device ID, then a MAC
+  address, before falling back to an IP. Older IP-only jobs remain in history
+  so a reassigned address does not automatically transfer them to a new MAC.
+- **Reports** — Observing traffic to a remote service does not establish that
+  a local port is open. OpenClaw uses the full set of pending approvals and
+  alerts for decisions even when the dashboard shows only a subset.
+- **Jobs** — Only one worker can claim a pending, authorized job. Repeated
+  approvals of a completed job return its stored result. If a worker stops
+  mid-job, verify the outcome on the endpoint before manually retrying.
 
 ### Execution boundaries
 
 - Keep the dashboard on loopback. It is a local administrative UI without user
   login and must not be exposed directly to untrusted networks.
 - Endpoint execution requires a bearer token or a signed, expiring JWT.
-  Use HTTPS or a trusted encrypted tunnel between hosts; HTTP does not encrypt tokens.
+  Use HTTPS or a trusted encrypted tunnel between hosts. HTTP does not encrypt tokens.
 - Destructive jobs and process termination are disabled by default. To enable
   file actions, explicitly set `NETWORK_GUARDIAN_AGENT_ENABLE_DESTRUCTIVE_JOBS=true`
   and `NETWORK_GUARDIAN_AGENT_ALLOWED_FILE_ROOTS` to authorized directories
@@ -76,7 +115,7 @@ Core analysis, the OpenClaw orchestration layer, and the UI are separate modules
 
 For an optional dashboard container, run `docker build -t network-guardian .`
 from this directory, then `docker run --rm -p 127.0.0.1:8080:8080 network-guardian`.
-The default container runs as an unprivileged user; live capture requires separate
+The default container runs as an unprivileged user. Live capture requires separate
 platform-specific permissions. The image must be validated with Docker locally.
 
 ## Project map
@@ -99,8 +138,9 @@ python guardian_main.py --once          # Live backend cycle; capture permission
 NETWORK_GUARDIAN_AGENT_TOKEN=dev-token python -m agent.main
 ```
 
-For the optional Qt desktop UI, install `requirements-desktop.txt`, then run
-`python -m gui.app`. Python 3.11 or newer is required.
+For the optional Qt desktop UI, follow the [Qt setup steps](#tests-and-continuous-integration)
+and run `python -m gui.app`. The backend command `python guardian_main.py --once`
+returns exit code 1 if the monitoring cycle raises an exception.
 
 ## Further reading
 
